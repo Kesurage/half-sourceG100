@@ -180,13 +180,15 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     }
 
     /**
-     * v0.6.6: after a surface change under a running engine, the RESUMED
-     * transition (nativeResume) must eventually run or the engine thread
-     * blocks forever inside Android_PumpEvents_Blocking. surfaceChanged()
-     * already tries once, but its attempt is skipped when focus or the
-     * surface-ready flag was transiently false (that is exactly what a
-     * mid-recreation window relayout causes on some devices). Retry a
-     * couple of times with a settle delay.
+     * v0.7.3: observer-only. The v0.6.6 implementation FORCED
+     * mNextNativeState=RESUMED and re-ran the state machine every second --
+     * during the portrait->landscape settle that could race the state machine
+     * exactly when the surface generation was being replaced (the forced
+     * RESUMED can run while the new surfaceChanged has not yet re-marked the
+     * surface ready, re-starting/pausing transitions against a dying
+     * surface). Since v0.7.3 the engine is never started before the task is
+     * settled in landscape, the original SDL state machine is sufficient;
+     * this hook now only records what happened for the field logs.
      */
     protected static void resumeRetry() {
         if (!isEngineRunning()) {
@@ -206,10 +208,9 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                     return;
                 }
                 if (mCurrentNativeState != NativeState.RESUMED) {
-                    Log.v(TAG, "hsg100: resumeRetry -- re-running state machine ("
-                            + mCurrentNativeState + " -> " + mNextNativeState + ")");
-                    mNextNativeState = NativeState.RESUMED;
-                    handleNativeState();
+                    Log.i(TAG, "hsg100: resumeRetry observer -- state "
+                            + mCurrentNativeState + " -> " + mNextNativeState
+                            + " (NOT forced; v0.7.3 observer-only)");
                 }
                 attempts++;
                 if (mCurrentNativeState != NativeState.RESUMED && attempts < 4) {
@@ -419,7 +420,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                                         finish();
                                         return;
                                 }
-                                init();
+                                maybeInit();
                                 return;
                         }
                         for( int grantResult : grantResults ) {
@@ -429,7 +430,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                                         return;
                                 }
                         }
-                        init();
+                        maybeInit();
                 }
         }
 
@@ -604,11 +605,65 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
         mIsInitCalled = false;
 
-        // half-sourceG100 patch: on Android 11+ (API 30+) WRITE_EXTERNAL_STORAGE is
-        // dead — scoped storage means requesting it auto-denies and the engine would
-        // silently exit. Storage access is guaranteed by the launcher preflight via
-        // MANAGE_EXTERNAL_STORAGE (All files access). RECORD_AUDIO stays optional:
-        // it is only used for in-game voice; denying it must not block the game.
+        // half-sourceG100 v0.7.3 — THE RACE FIX. Every field session since
+        // v0.5.0 died the same way: this activity is launched while the task
+        // is still in PORTRAIT (the launcher is portrait), the manifest says
+        // sensorLandscape, so the task rotates ~100ms LATER — right when the
+        // engine is already initializing. On Android 12+ that rotation
+        // relayout REPLACES the SurfaceView's surface (BLAST queue #1 -> #2)
+        // and SDL 2.0.17's engine thread holds the EGL surface of the dead
+        // window forever: swaps "succeed", 500+ NO_BUFFER_AVAILABLE, black
+        // screen. The original app survives the identical rotation only by
+        // timing luck (its init lands differently relative to the rotation).
+        //
+        // Fix: NEVER create the SDL surface while the task is still in the
+        // wrong orientation. init() (which calls setContentView and starts
+        // the whole engine path) is delayed until the activity's own
+        // configuration reports landscape. Rotation of a
+        // configChanges-handling activity delivers onConfigurationChanged;
+        // we also poll a few times in case the config was already landscape
+        // at onCreate (fast path) or the change got lost.
+        if (getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+            maybeInit();
+        } else {
+            Log.i(TAG, "hsg100: task still portrait at SDL onCreate - deferring init until rotation settles");
+            // configChanges=orientation means we get onConfigurationChanged
+            // instead of a relaunch; poll as a belt-and-braces fallback.
+            final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
+            final int[] tries = { 0 };
+            final Runnable poll = new Runnable() {
+                @Override
+                public void run() {
+                    if (mIsInitCalled || isFinishing()) return;
+                    tries[0]++;
+                    if (getResources().getConfiguration().orientation
+                            == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+                        Log.i(TAG, "hsg100: rotation settled after " + tries[0] + " poll(s) - starting init");
+                        maybeInit();
+                    } else if (tries[0] < 50) { // ~10s max
+                        h.postDelayed(this, 200L);
+                    } else {
+                        // give up and start anyway - the engine may still
+                        // survive (this is how it always worked before),
+                        // and the watchdog/recovery layers stay armed
+                        Log.w(TAG, "hsg100: orientation never settled - starting init anyway");
+                        maybeInit();
+                    }
+                }
+            };
+            h.postDelayed(poll, 100L);
+        }
+    }
+
+    /**
+     * v0.7.3: init() wrapper that keeps the permission gate. Storage on
+     * Android 11+ is MANAGE_EXTERNAL_STORAGE (granted by the launcher
+     * preflight); RECORD_AUDIO is optional (voice only, must not block).
+     */
+    protected void maybeInit() {
+        if (mIsInitCalled || isFinishing()) return;
+
         if( Build.VERSION.SDK_INT >= 30 )
         {
             applyPermissions( new String[] { Manifest.permission.RECORD_AUDIO }, REQUEST_PERMISSIONS );
@@ -625,6 +680,30 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
             checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
             checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED )
             init();
+    }
+
+    // v0.7.3: configChanges=orientation|screenSize... means rotation is
+    // delivered HERE, not as a relaunch. This is the primary trigger that
+    // un-defers init() after the portrait->landscape settle. (Merged with
+    // the stock locale-change handling below.)
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        Log.v(TAG, "onConfigurationChanged()");
+        super.onConfigurationChanged(newConfig);
+
+        if (newConfig.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
+            Log.i(TAG, "hsg100: rotation settled to landscape - un-deferring init");
+            maybeInit();
+        }
+
+        if (SDLActivity.mBrokenLibraries) {
+           return;
+        }
+
+        if (mCurrentLocale == null || !mCurrentLocale.equals(newConfig.locale)) {
+            mCurrentLocale = newConfig.locale;
+            SDLActivity.onNativeLocaleChanged();
+        }
     }
 
     protected void pauseNativeThread() {
@@ -751,21 +830,6 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         }
 
         SDLActivity.nativeLowMemory();
-    }
-
-    @Override
-    public void onConfigurationChanged(Configuration newConfig) {
-        Log.v(TAG, "onConfigurationChanged()");
-        super.onConfigurationChanged(newConfig);
-
-        if (SDLActivity.mBrokenLibraries) {
-           return;
-        }
-
-        if (mCurrentLocale == null || !mCurrentLocale.equals(newConfig.locale)) {
-            mCurrentLocale = newConfig.locale;
-            SDLActivity.onNativeLocaleChanged();
-        }
     }
 
     @Override
@@ -2029,14 +2093,14 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     // Called when we have a valid drawing surface
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        Log.v("SDL", "surfaceCreated()");
+        Log.i("SDL", "hsg100 surfaceCreated");
         SDLActivity.onNativeSurfaceCreated();
     }
 
     // Called when we lose the surface
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        Log.v("SDL", "surfaceDestroyed()");
+        Log.i("SDL", "hsg100 surfaceDestroyed");
 
         // Transition to pause, if needed
         SDLActivity.mNextNativeState = SDLActivity.NativeState.PAUSED;
@@ -2050,7 +2114,7 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     @Override
     public void surfaceChanged(SurfaceHolder holder,
                                int format, int width, int height) {
-        Log.v("SDL", "surfaceChanged()");
+        Log.i("SDL", "hsg100 surfaceChanged " + width + "x" + height);
         // v0.6.6: a surface change under a RUNNING engine means Android
         // replaced the window surface. SDL's native side rebuilds the EGL
         // surface in onNativeSurfaceChanged(), but the GL context rebind
@@ -2125,7 +2189,7 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
         }
 
         if (skip) {
-           Log.v("SDL", "Skip .. Surface is not ready.");
+           Log.i("SDL", "hsg100 surfaceChanged SKIPPED (wrong orientation) " + mWidth + "x" + mHeight);
            mIsSurfaceReady = false;
            return;
         }
@@ -2135,6 +2199,7 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
 
         /* Surface is ready */
         mIsSurfaceReady = true;
+        Log.i("SDL", "hsg100 surface READY " + mWidth + "x" + mHeight + " - engine may start");
 
         SDLActivity.mNextNativeState = SDLActivity.NativeState.RESUMED;
         SDLActivity.handleNativeState();

@@ -4,7 +4,6 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.util.Log;
-
 import java.io.File;
 
 import me.nillerusr.G100Bridge;
@@ -199,6 +198,31 @@ public final class EngineHost {
         // bundled HL2 client/server game code (Tier-2 fallback for TCs)
         it.putExtra("gamelibdir", act.getApplicationInfo().nativeLibraryDir);
         if (!vpkPath.isEmpty()) it.putExtra("vpk", vpkPath);
+
+        // v0.7.3 — kill the launch-time rotation race at the SOURCE. The
+        // launcher UI is portrait; the engine activity is sensorLandscape.
+        // Starting the engine while the task is still portrait forces a
+        // portrait->landscape rotation ~100ms later, exactly while the
+        // engine initializes — on Android 12+ that rotation relayout
+        // replaces the SurfaceView's surface under the engine (the
+        // black-screen bug of every release since v0.5.0). Rotating the
+        // task BEFORE the engine activity exists means SDLActivity is
+        // created directly in its final orientation: no mid-init surface
+        // swap ever happens. (SDLActivity additionally defers init until
+        // the configuration is landscape as a second gate.)
+        try {
+            boolean alreadyLandscape = act.getResources().getConfiguration().orientation
+                    == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+            if (!alreadyLandscape) {
+                act.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                // give the WM one frame to apply the rotation before the
+                // engine activity lands on top of it
+                try { Thread.sleep(350); } catch (InterruptedException ignored) {}
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "pre-rotation failed (engine still guarded by its own gate): " + t);
+        }
+
         act.startActivity(it);
     }
 }
