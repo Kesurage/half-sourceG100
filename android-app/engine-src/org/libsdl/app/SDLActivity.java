@@ -228,8 +228,10 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
      * block comment above). SDL 2.0.17 has no Java-reachable way to rebind
      * the GL context to the new surface while the engine is blocked in a
      * map load, so the only full recovery is a process restart on what is
-     * by now a stable window. Guarded: at most 2 automatic restarts per
-     * 10 minutes, or we would fight a really broken session in a loop.
+     * by now a stable window. Guarded: at most 4 automatic restarts per
+     * 10 minutes (v0.7.1: raised from 2 -- the Nov 28 field logs hit the
+     * spent budget while the user was actively retesting, and the app just
+     * stayed black), or we would fight a really broken session in a loop.
      *
      * @return true when a restart was scheduled
      */
@@ -249,7 +251,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                 windowStart = now;
                 count = 0;
             }
-            if (count >= 2) {
+            if (count >= 4) {
                 Log.e(TAG, "hsg100: renderer recovery requested but the restart "
                         + "budget is spent (" + reason + ") -- leaving the engine "
                         + "as-is; collect logs via the launcher diagnostics");
@@ -291,7 +293,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
             }
 
             Log.e(TAG, "hsg100: renderer dead (" + reason + ") -- restarting engine "
-                    + "process (restart " + (count + 1) + "/2 in 10 min)");
+                    + "process (restart " + (count + 1) + "/4 in 10 min)");
             act.finish();
             android.os.Process.killProcess(android.os.Process.myPid());
             System.exit(0);

@@ -70,20 +70,29 @@ public final class Watchdog {
     }
 
     private static void run(Context app) {
-        sleep(FIRST_DUMP_MS);
+        // v0.7.1: an interrupt means CANCELLED (arm() re-arms, MainActivity
+        // cancels on return). The old sleep() swallowed the interrupt flag
+        // and fell through, so a re-arm 75 ms after the first (EngineHost +
+        // SDLActivity both arm) made the interrupted thread fire BOTH dumps
+        // instantly at T+0 - the field logs showed "dump #1/#2 written" at
+        // launch time, and the dumps were useless.
+        if (!sleep(FIRST_DUMP_MS)) return;
         dump(app, 1);
-        sleep(SECOND_DUMP_MS - FIRST_DUMP_MS);
+        if (!sleep(SECOND_DUMP_MS - FIRST_DUMP_MS)) return;
         dump(app, 2);
         // after the second dump the watchdog retires; Android's own ANR
         // machinery takes over from here
         synchronized (Watchdog.class) { wd = null; }
     }
 
-    private static void sleep(long ms) {
+    /** @return false when interrupted (= watchdog cancelled) - caller must stop. */
+    private static boolean sleep(long ms) {
         try {
             Thread.sleep(ms);
+            return true;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            return false;
         }
     }
 
@@ -120,7 +129,7 @@ public final class Watchdog {
             s.append("\n----- engine console.log tail (")
                     .append(consoleLog.getParentFile().getName())
                     .append("/console.log) -----\n")
-                    .append(LogStore.tail(consoleLog));
+                    .append(collapseFontSpam(LogStore.tail(consoleLog)));
         } else {
             s.append("\n----- engine console.log: not created yet (" + gameDir + ") -----");
         }
@@ -156,9 +165,11 @@ public final class Watchdog {
             if (dead) {
                 Log.e(TAG, "watchdog: dead-renderer signature (" + why
                         + ") — requesting renderer recovery");
+                boolean engineRunning = false;
                 boolean scheduled = false;
                 try {
-                    scheduled = org.libsdl.app.SDLActivity.isEngineRunning()
+                    engineRunning = org.libsdl.app.SDLActivity.isEngineRunning();
+                    scheduled = engineRunning
                             && org.libsdl.app.SDLActivity.requestRendererRecovery(why);
                 } catch (Throwable t) {
                     Log.w(TAG, "renderer recovery call failed: " + t);
@@ -167,13 +178,38 @@ public final class Watchdog {
                     FileWriter w = new FileWriter(out, true);
                     w.write("\n[watchdog] dead-renderer signature: " + why
                             + " — recovery " + (scheduled ? "scheduled (engine restart)"
-                                    : "NOT scheduled (engine not running or budget spent)")
+                            : engineRunning ? "NOT scheduled (restart budget spent)"
+                            : "NOT scheduled (engine thread not running)")
                             + "\n");
                     w.close();
                 } catch (IOException ignored) {
                 }
             }
         }
+    }
+
+    /**
+     * v0.7.1: the engine's console.log carries hundreds of VGUI font-loader
+     * lines per session ("Found font: ..." / "Failed to load custom font
+     * file ..." - one pair per scheme font per paint group). A black-screen
+     * session produced a 1,900-line console tail that was 100% font spam,
+     * evicting every useful line. Collapse them with counts, like the
+     * logcat BLAST/EGL floods.
+     */
+    private static String collapseFontSpam(String s) {
+        if (s == null || s.isEmpty()) return s;
+        int found = 0, failed = 0;
+        StringBuilder sb = new StringBuilder(s.length());
+        for (String line : s.split("\n", -1)) {
+            if (line.startsWith("Found font: ")) { found++; continue; }
+            if (line.startsWith("Failed to load custom font file")) { failed++; continue; }
+            sb.append(line).append('\n');
+        }
+        if (found + failed > 0) {
+            sb.insert(0, "[hsg100: " + found + " 'Found font' + " + failed
+                    + " 'Failed to load custom font' lines collapsed]\n");
+        }
+        return sb.toString();
     }
 
     private static String threadDump() {

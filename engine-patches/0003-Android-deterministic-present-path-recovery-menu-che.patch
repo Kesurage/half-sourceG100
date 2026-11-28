@@ -1,0 +1,224 @@
+From c3e4064b9ea0549b64d4a019631f2020fba20d26 Mon Sep 17 00:00:00 2001
+From: half-sourceG100 <build@halfsource.local>
+Date: Sat, 28 Nov 2026 13:39:29 +0000
+Subject: [PATCH] Android: deterministic present-path recovery + menu
+ cheat-cvar noise + MOD write path
+
+- CSDLMgr::ShowPixels: replace the reactive swap-retry with a full
+  deterministic recovery path - check the window's EGL surface via
+  SDL_GetWindowWMInfo (skip the present and pump SDL's surface
+  machinery while the recreated surface is still in flight), and on a
+  failed present run the same MakeCurrent(NULL)+MakeCurrent(ctx)
+  re-bind cycle SDL itself uses on pause/resume, then present again.
+  Rate-limited HSG100 present diagnostics once per second.
+- engine/cvar.cpp (both FCVAR_CHEAT gates): allow cheat cvars silently
+  when no game is in progress (menu, no client, no server) - kills the
+  fog_start/fog_end/r_farz warning spam from config.cfg execs at the
+  menu that no amount of sv_cheats could silence; cheat cvars are still
+  force-reset at every level spawn.
+- public/filesystem_init.cpp: mount the gameinfo directory as
+  mod_write on Android so GetWritePath("MOD") resolves without the
+  'Requested non-existent write path MOD!' fallback warning (30+ per
+  Lost Coast launch).
+---
+ appframework/sdlmgr.cpp    | 94 ++++++++++++++++++++++++++++++++------
+ engine/cvar.cpp            | 26 +++++++++++
+ public/filesystem_init.cpp | 20 ++++++++
+ 3 files changed, 125 insertions(+), 15 deletions(-)
+
+diff --git a/appframework/sdlmgr.cpp b/appframework/sdlmgr.cpp
+index a1661af..6efed64 100644
+--- a/appframework/sdlmgr.cpp
++++ b/appframework/sdlmgr.cpp
+@@ -7,6 +7,9 @@
+ #ifdef USE_SDL
+ #include "SDL.h"
+ #include "SDL_opengl.h"
++#if defined( ANDROID )
++#include "SDL_syswm.h"
++#endif
+ #endif
+ 
+ #include "appframework/ilaunchermgr.h"
+@@ -1435,27 +1438,88 @@ void CSDLMgr::ShowPixels( CShowPixelsParams *params )
+ 
+ #ifdef ANDROID
+         // Android can replace the window's EGL surface under us at any time
+-        // (surface churn: rotation settle, starting-window handoff, split
+-        // screen). SDL 2.0.17 only rebinds the GL context inside its event
+-        // pump; if the churn happened while the engine was not pumping (for
+-        // example mid map-load), this swap lands on the destroyed surface and
+-        // every later frame would be lost with EGL_BAD_SURFACE forever.
+-        // Self-heal: on swap failure re-bind the context to the window's
+-        // (recreated) EGL surface and present the frame again. If the new
+-        // surface is not ready yet the rebind simply fails and the next frame
+-        // retries - no permanent dead-renderer state.
+-        SDL_ClearError();
+-        SDL_GL_SwapWindow( m_Window );
++        // (surface churn: rotation settle, starting-window handoff, activity
++        // relaunch mid-init). SDL 2.0.17 recreates the window's EGL surface from
++        // its Java callbacks (onNativeSurfaceChanged) and re-binds the GL context
++        // only inside the event pump (android_egl_context_restore). When the churn
++        // lands in a window where the engine does not pump (engine init, a
++        // synchronous map load), the context stays bound to the DESTROYED surface
++        // and every present fails with EGL_BAD_SURFACE forever: a permanent black
++        // screen with a live, loading engine (field logs: 443 vsyncs with no
++        // buffer presented, "first eglSwapBuffers at T+19s", dead-renderer
++        // signature in the watchdog dump).
++        //
++        // Deterministic recovery, every frame, on this (the GL owning) thread:
++        //   1. If the window has no EGL surface at all (recreation still in
++        //      flight), do NOT swap into the dead handle - pump events so SDL's
++        //      pause/backup/resume/restore state machine can advance here.
++        //   2. Present; if the present failed, run the full re-bind cycle
++        //      (MakeCurrent(NULL) + MakeCurrent(context)) - the same cycle SDL
++        //      itself runs on every pause/resume, so it is known-safe for this
++        //      engine - and present again.
++        //   3. Rate-limited diagnostics (once per second) so the next field log
++        //      shows exactly which branch fired and how often.
+         {
+-                const char *pszSwapError = SDL_GetError();
+-                if ( pszSwapError && pszSwapError[0] )
++                static int              s_nPresentFailures = 0;
++                static int              s_nRecoveredPresents = 0;
++                static int              s_nSkippedNoSurface = 0;
++                static Uint32   s_uiNextDiagMs = 0;
++
++                SDL_SysWMinfo wmInfo;
++                SDL_VERSION( &wmInfo.version );
++                const bool bHaveWmInfo = ( SDL_GetWindowWMInfo( m_Window, &wmInfo ) != SDL_FALSE )
++                                                                  && ( wmInfo.subsystem == SDL_SYSWM_ANDROID );
++
++                if ( bHaveWmInfo && wmInfo.info.android.surface == NULL )
++                {
++                        // The window's EGL surface is destroyed and has not been recreated
++                        // yet (SDL's onNativeSurfaceChanged has not landed). Swapping would
++                        // just error out; instead let SDL's own machinery make progress on
++                        // this thread and present on a later frame.
++                        ++s_nSkippedNoSurface;
++                        PumpWindowsMessageLoop();
++                }
++                else
+                 {
+                         SDL_ClearError();
+-                        if ( m_GLContext && SDL_GL_MakeCurrent( m_Window, m_GLContext ) == 0 )
++                        SDL_GL_SwapWindow( m_Window );
++                        const char *pszSwapError = SDL_GetError();
++                        if ( pszSwapError && pszSwapError[0] )
+                         {
+-                                SDL_GL_SwapWindow( m_Window );
++                                SDL_ClearError();
++                                ++s_nPresentFailures;
++
++                                if ( m_GLContext )
++                                {
++                                        // Drop the (possibly stale) current binding first, then
++                                        // re-bind the context to the window's CURRENT EGL surface
++                                        // (recreated by SDL's Java-side callbacks).
++                                        SDL_GL_MakeCurrent( m_Window, NULL );
++                                        if ( SDL_GL_MakeCurrent( m_Window, m_GLContext ) == 0 )
++                                        {
++                                                SDL_ClearError();
++                                                SDL_GL_SwapWindow( m_Window );
++                                                const char *pszRetryError = SDL_GetError();
++                                                if ( pszRetryError && pszRetryError[0] )
++                                                {
++                                                        SDL_ClearError();
++                                                }
++                                                else
++                                                {
++                                                        ++s_nRecoveredPresents;
++                                                }
++                                        }
++                                }
+                         }
+                 }
++
++                Uint32 uiNow = SDL_GetTicks();
++                if ( ( s_nPresentFailures || s_nSkippedNoSurface ) && uiNow >= s_uiNextDiagMs )
++                {
++                        s_uiNextDiagMs = uiNow + 1000;
++                        Msg( "HSG100 present: %d swap failure(s), %d recovered by rebind, %d skipped (no EGL surface yet)\n",
++                                 s_nPresentFailures, s_nRecoveredPresents, s_nSkippedNoSurface );
++                }
+         }
+ #else
+         SDL_GL_SwapWindow( m_Window );
+diff --git a/engine/cvar.cpp b/engine/cvar.cpp
+index ccb8fc3..90622a5 100644
+--- a/engine/cvar.cpp
++++ b/engine/cvar.cpp
+@@ -399,6 +399,22 @@ bool CCvarUtilities::IsCommand( const CCommand &args )
+ 	// Allow cheat commands in singleplayer, debug, or multiplayer with sv_cheats on
+ 	if ( v->IsFlagSet( FCVAR_CHEAT ) )
+ 	{
++		// hsg100: with no game in progress (main menu - no connected
++		// client, no active/loading local server) FCVAR_CHEAT cvars
++		// carry no cheat risk: every cheat cvar is force-reset to its
++		// default when a level spawns. The stock check spammed
++		// "Can't use cheat cvar fog_start in multiplayer..." for each
++		// cheat cvar in config.cfg at the menu (cl.m_nMaxClients is 0
++		// there, so Host_IsSinglePlayerGame() was false), and setting
++		// sv_cheats could not stop it - there is no server to hold
++		// the value yet. Allow silently when idle.
++#if !defined(SWDS)
++		if ( !cl.IsConnected() && !sv.IsActive() && !sv.IsLoading() )
++		{
++			// idle: allow silently
++		}
++		else
++#endif
+ 		if ( !Host_IsSinglePlayerGame() && !CanCheat() 
+ #if !defined(SWDS)
+ 			&& !cl.ishltv
+@@ -531,6 +547,16 @@ bool CCvarUtilities::IsValidToggleCommand( const char *cmd )
+ 	// Allow cheat commands in singleplayer, debug, or multiplayer with sv_cheats on
+ 	if ( v->IsFlagSet( FCVAR_CHEAT ) )
+ 	{
++		// hsg100: allow silently when idle (see the matching site in
++		// CCvarUtilities::IsCommand above) - menu-time config execs must not
++		// spam the cheat warning.
++#if !defined(SWDS)
++		if ( !cl.IsConnected() && !sv.IsActive() && !sv.IsLoading() )
++		{
++			// idle: allow silently
++		}
++		else
++#endif
+ 		if ( !Host_IsSinglePlayerGame() && !CanCheat() 
+ #if !defined(SWDS) && !defined(_XBOX)
+ 			&& !demoplayer->IsPlayingBack() 
+diff --git a/public/filesystem_init.cpp b/public/filesystem_init.cpp
+index d309efc..acabf78 100644
+--- a/public/filesystem_init.cpp
++++ b/public/filesystem_init.cpp
+@@ -596,6 +596,26 @@ FSReturnCode_t FileSystem_LoadSearchPaths( CFSSearchPathsInit &initInfo )
+ 		}
+ 	}
+ 
++#if defined( ANDROID )
++	// hsg100: the Android layout always has the game directory on disk (the
++	// launcher materializes gameinfo.txt there before every launch). The
++	// generated gameinfos carry no Write lines, so GetWritePath("MOD") found
++	// no "mod_write"/"MOD" path and warned "Requested non-existent write path
++	// MOD!" for every config write (30+ per launch, e.g. the Lost Coast
++	// session logs) before silently falling back to the first search path.
++	// Mount the gameinfo directory as the mod_write path up front: same
++	// effective write target as the fallback, minus the warning, and stable
++	// even when the first Game entry is a VPK.
++	{
++		char szModWritePath[MAX_PATH];
++		V_strncpy( szModWritePath, initInfo.m_pDirectoryName, sizeof( szModWritePath ) );
++		V_FixSlashes( szModWritePath );
++		V_RemoveDotSlashes( szModWritePath );
++		V_StripTrailingSlash( szModWritePath );
++		FileSystem_AddLoadedSearchPath( initInfo, "mod_write", szModWritePath, false );
++	}
++#endif
++
+ 	bool bLowViolence = initInfo.m_bLowViolence;
+ 	for ( KeyValues *pCur=pSearchPaths->GetFirstValue(); pCur; pCur=pCur->GetNextValue() )
+ 	{
+-- 
+2.47.3
+

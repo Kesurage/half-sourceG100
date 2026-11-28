@@ -61,34 +61,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES=$(cat <<'NOTES_EOF'
-          Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over v0.5.x — same signature, your content in /sdcard/srceng is untouched). Install guide: docs/launcher.md, engine details: docs/ENGINE-PACK.md.
+          Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over v0.6.x/v0.7.0 — same signature, your content in /sdcard/srceng is untouched). Install guide: docs/launcher.md, renderer analysis: docs/RENDER-RESEARCH.md.
 
-          If you were on v0.5.0 and saw a black screen: that was the missing-font bug already fixed in v0.5.1 — this build carries the fix (fonts verified present in assets and the extraction verified in the shipped dex). Install this APK and LAUNCH.
+          ## v0.7.1 — the real black-screen fix (present path), found in your Nov 28 logs
 
-          ## v0.6.0 - TC mods actually launch
+          What the logs proved: the engine was NEVER failing to run — the GLES 3.2 context came up on the Mali-G57, all modules loaded, the HL2 map loaded, the server activated. What never happened was **presenting**: 443 vsyncs with zero buffers queued to the visible surface ("dead-renderer signature" in your watchdog.txt). Android replaced the window's EGL surface under the engine (activity relayout churn) while the engine was not pumping SDL events; SDL 2.0.17 only re-binds the GL context inside its event pump, so every later eglSwapBuffers silently failed — a live engine painting into a dead surface. Menu black, map load invisible, "no renders".
 
-          The bug that killed every total-conversion mod (Minerva: Metastasis, Black Mesa-style folders, anything whose folder name contains a space) while base games always worked:
+          This build fixes it IN THE PRESENT PATH (engine patch 0003, on top of 0001/0002):
 
-          **The engine's Android entry splits the command line with strtok(argv, " ") - no quoting.** "-game Minerva Metastasis" arrived as "-game Minerva" plus junk, the engine failed its gameinfo.txt lookup and died with a fatal Error before the first frame. hl2/episodic/ep2 never contain a space - that is exactly why they worked and every TC crashed.
+          - **Deterministic present recovery every frame** (CSDLMgr::ShowPixels): if the window's EGL surface is still being recreated, skip the swap and pump SDL's surface machinery; if a present fails, run the exact MakeCurrent(NULL)+MakeCurrent(context) re-bind cycle SDL itself uses on pause/resume, then present again. No more permanent dead-renderer state, no reliance on the process-restart watchdog.
+          - **New diagnostics**: the engine now logs `HSG100 present: N swap failure(s), M recovered by rebind, K skipped (no EGL surface yet)` (once per second, only when something is wrong). If anything is still off, the next log bundle will show exactly which branch fires.
+          - **Menu cheat-cvar spam gone** (the "Can't use cheat cvar fog_start in multiplayer" flood): cheat cvars are now allowed silently when no game is in progress (menu). They are still force-reset at every level spawn, so nothing changes in-game; sv_cheats behavior during play is untouched.
+          - **"Requested non-existent write path MOD!" gone** (30+ per Lost Coast launch): the gameinfo directory is mounted as the mod_write path on Android.
+          - **Watchdog bug fixed**: an interrupted watchdog thread fired both dumps instantly at T+0 (your logs showed "dump #1/#2 written" at launch time) — dumps now really happen at T+15s/T+45s. Also: the engine console.log tail in watchdog.txt no longer drowns in 1,900 lines of font-loader spam (collapsed with counts), and the dead-renderer auto-restart budget is 4 per 10 min (was 2 — your testing session exhausted it and the app just stayed black).
 
-          What the launcher now does before every TC launch (TC first aid, TcFirstAid):
+          On the "change the renderer / use ANGLE" question: the game code was already natively translated (client/server compiled from the same C++ into .so — no DLL emulation), and the renderer was already the open-source ToGL layer (the D3D9→GL translation Valve shipped for Dota 2/SteamOS, built here in GLES mode) — the black screen was the EGL surface lifecycle, not GL. ANGLE (GLES→Vulkan) would sit UNDER the same EGL lifecycle and would not have changed anything; full analysis and the escape-hatch instructions are in docs/RENDER-RESEARCH.md.
 
-          - **Argv-safe folder rename** - "Minerva Metastasis" becomes "minerva_metastasis" (one-time, content untouched, rescan picks it up; badge in the catalog shows "WILL RENAME ON LAUNCH" beforehand)
-          - **gameinfo.txt regeneration** - a PC-original gameinfo (../hl2 paths, dead Steam tokens, foreign SteamAppId) is rewritten into the engine-valid rev-3 form by the same C++ mount planner the importer uses; the original is preserved as gameinfo.pc.txt; a missing gameinfo is generated when the folder has real content
-          - **Ep1/Ep2 fallback** - when srceng/episodic or srceng/ep2 exist, their search paths are added automatically for Ep-lineage mods
-          - **Hardened engine glue** - the gameinfo pre-scan no longer crashes on unreadable/odd-named directories in srceng/ (listFiles() null guards)
-          - **Last-line defense** - EngineHost refuses to start an engine with an argv-unsafe gamedir instead of starting one that is guaranteed to die
+          ## How to test
 
-          The engine fork also carries the proper fix now (a quote-aware argv tokenizer, Kesurage/source-engine 56eeb46) for the next engine-pack update; the pinned v1.17.0025 binary predates it, so the launcher-side rename remains the shipped mechanism.
-
-          ## How to test (Minerva)
-
-          1. Copy the Minerva folder from your PC install to /sdcard/srceng/ (any name - spaces are fine now)
-          2. Open the app - it appears under TC MODS (badge may say "WILL RENAME ON LAUNCH")
-          3. Tap it, press LAUNCH - the folder is renamed argv-safe and its gameinfo regenerated (toast tells you what happened), then the engine starts with the menu visible (v0.5.1 fonts) and the mod mounted over your hl2 content
-          4. If anything still misbehaves: Diagnostics -> Share all logs as zip
-
-          Regression tests: tests/tc-first-aid (103 assertions - rename table, gameinfo regen through all three planner paths, VPK mount-name rules, episodic lines, idempotency).
+          1. Install over your existing build, launch HL2 — the menu should now appear; start a New Game and let the map load (first load compiles shaders, give it a minute).
+          2. Lost Coast: launch from the catalog — the write-path warnings are gone; the map should load and render.
+          3. If anything still misbehaves: Diagnostics -> Share all logs as zip — engine.log will now contain the `HSG100 present:` lines that pinpoint any remaining present-path issue.
           NOTES_EOF
           )
           gh release create "$GITHUB_REF_NAME" dist/*.apk \
