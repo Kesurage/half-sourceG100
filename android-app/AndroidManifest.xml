@@ -6,10 +6,23 @@
      permission gates fixed (scoped storage / optional mic). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.z.halfsourceg100"
-    android:versionCode="15"
-    android:versionName="0.7.1">
+    android:versionCode="16"
+    android:versionName="0.7.2">
 
-    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
+    <!-- v0.7.2: targetSdk 34 -> 24. THE render fix. On Android 12+ a high
+         targetSdk forces SurfaceView onto the BLAST/sync-transaction path
+         (and adds the API-31 splash window): every re-layout (rotation
+         settle, splash dismissal, inset change) REPLACES the surface
+         object under SDL 2.0.17 (queue #1 -> #2), and a Source engine
+         that does not pump events mid-init keeps presenting into the
+         detached window - 500+ NO_BUFFER_AVAILABLE, permanent black
+         screen, no EGL error at all. The original srceng-android app
+         (same engine binaries) runs fine on this exact phone with
+         targetSdk 24: the legacy SurfaceView path never replaces the
+         surface on re-layout. SDL 2.0.17 predates BLAST entirely.
+         Manager activities keep modern behavior via compat handling;
+         scoped storage is already covered by MANAGE_EXTERNAL_STORAGE. -->
+    <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="24" />
 
     <!-- the engine renders through GLES 3.0 (togl) -->
     <uses-feature android:glEsVersion="0x00030000" android:required="false" />
