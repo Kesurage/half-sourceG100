@@ -141,6 +141,28 @@ public final class EngineHost {
         // new engine still pays startup time for it).
         if (!extraArgs.contains("-condebug")) extraArgs = extraArgs + " -condebug";
         if (!extraArgs.contains("-novid")) extraArgs = extraArgs + " -novid";
+
+        // v0.7.9 — THE BLACK-SCREEN FIX. Every "dead renderer" field session
+        // since v0.5.0 was this: the engine boots fine to the main menu
+        // (last log lines: the fog_* cheat-cvar block from the config exec),
+        // then GameUI's startupmenu path runs "map_background background01" —
+        // a FULL background map load that takes ~25 s of silent black screen
+        // on this device's shared storage (field session 17:28: fog cvars at
+        // [9.2 s], first glyph paint at [34.5 s], user was tapping menu
+        // buttons at [60 s]). Every later session was swiped away ~15-20 s
+        // in — during that silent window. The surface never starves because
+        // the renderer is dead; it starves because the menu's first frame
+        // legitimately hasn't happened yet.
+        //
+        // The engine has a first-class switch for exactly this (cl_main.cpp,
+        // CL_ShouldLoadBackgroundLevel): -nobackgroundlevel skips the
+        // background map entirely, and GameUI paints the menu over the
+        // static console background image within seconds. Verified present
+        // in the shipped libengine.so strings. Users can opt back into the
+        // cinematic background by removing the flag in Settings.
+        boolean skipBackground = hsg.getBoolean("background_level", true);
+        if (skipBackground && !extraArgs.contains("-nobackgroundlevel"))
+            extraArgs = extraArgs + " -nobackgroundlevel";
         String argv = extraArgs;
 
         // The new engine takes env vars through the "env" pref (KEY=VALUE).

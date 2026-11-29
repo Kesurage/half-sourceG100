@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.content.SharedPreferences;
 import android.os.Bundle;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -23,6 +24,7 @@ import java.util.List;
 public class SettingsActivity extends Activity {
 
     private EditText extraArgs, engineEnv;
+    private CheckBox fastMenu;
     private SharedPreferences prefs;
 
     @Override
@@ -46,11 +48,20 @@ public class SettingsActivity extends Activity {
         engineEnv = findViewById(R.id.engine_env);
         engineEnv.setText(prefs.getString("engine_env", "LIBGL_USEVBO=0"));
 
+        // v0.7.9: fast-menu toggle — adds -nobackgroundlevel to the engine
+        // command line (the engine's own switch, cl_main.cpp). ON = the menu
+        // paints over a static image within seconds; OFF = the classic
+        // cinematic background map (background01.bsp), which costs ~25 s of
+        // silent black screen per launch on this device's storage.
+        fastMenu = findViewById(R.id.fast_menu);
+        fastMenu.setChecked(prefs.getBoolean("background_level", true));
+
         Button save = findViewById(R.id.save);
         save.setOnClickListener(v -> {
             prefs.edit()
                     .putString("extra_args", extraArgs.getText().toString().trim())
                     .putString("engine_env", engineEnv.getText().toString().trim())
+                    .putBoolean("background_level", fastMenu.isChecked())
                     .apply();
             Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show();
             finish();

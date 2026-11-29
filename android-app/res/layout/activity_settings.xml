@@ -74,6 +74,14 @@
             android:singleLine="true"
             android:hint="LIBGL_USEVBO=0" />
 
+        <CheckBox
+            android:id="@+id/fast_menu"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:textSize="12sp"
+            android:text="Fast menu (skip the background map — menu appears in seconds instead of ~30 s of black screen)" />
+
         <Button
             android:id="@+id/save"
             android:layout_width="match_parent"

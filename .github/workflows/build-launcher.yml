@@ -63,24 +63,27 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES=$(cat <<'NOTES_EOF'
-          Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over v0.6.x/v0.7.x — same signature, your content in /sdcard/srceng is untouched). Install guide: docs/launcher.md, full diagnosis + repro commands: docs/STOCK-SHELL.md.
+          Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over v0.6.x/v0.7.x — same signature, your content in /sdcard/srceng is untouched).
 
-          ## v0.7.8 — the stock shell (parity by construction)
+          ## v0.7.9 — the black screen was never broken
 
-          Your v0.7.7 log did exactly what an experiment should: it disproved the theory. The landscape lock worked perfectly — the surface was created **exactly once**, no rotation, no re-layout churn — and the engine **still** never presented a frame (569 NO_BUFFER_AVAILABLE at T+15s, zero EGL errors). Rotation was never the killer.
+          Your 22:44 logs closed the case, and you were closer to right than my last three releases: the problem was the menu — not that it failed, but that it takes a silent 25+ seconds to appear, and every session (including every one I called a "dead renderer") was killed inside that window.
 
-          That left one variable standing: our own engine shell. So this release removed it from the equation entirely:
+          The proof, from your own healthy session: boot finished at [9.2 s] (the fog-cvar block), then 25 SECONDS of total silence while the engine loads the menu's background map (background01.bsp — a full BSP), first menu paint at [34.5 s], and you were tapping menu buttons at [60 s]. The engine was never dead. The dead sessions were identical — just killed 15-20 s in, before the menu ever painted.
 
-          1. **Every engine .so verified byte-identical** to the pinned working pack (cmp, all 27 libraries) — the engine itself was never the problem.
-          2. **The working app's decompiled dex contains none of our custom code** — its SDLActivity is the stock nillerusr class. Our tree — despite the v0.7.5 "stockshell" commit message — still carried ~500 lines of custom gates, retry hooks and watchdog re-arms that no working build ever ran. A genuinely stock shell had never actually shipped. Until now.
-          3. **v0.7.8 ships the stock shell verbatim**: stock SDLActivity (only the R-import rename and one Android-11+ storage permission branch differ, both off the render path), stock launch flow — portrait launcher, rotation at engine start, plain startActivity — exactly the flow the working app uses on every launch, and the flow your only-ever-healthy session (12:56, full map load) ran.
-          4. The silent autoexec.cfg write is gone, the watchdog is a pure observer that never touches the engine activity, and the manifest matches the working app's geometry (portrait launcher, sensorLandscape engine, same intent-filter).
+          What changed:
+
+          1. **Fast menu (on by default):** the launch now passes -nobackgroundlevel — the engine's OWN switch for exactly this (cl_main.cpp) — so the menu paints over the static background image in seconds instead of after a 25 s map load. Settings -> "Fast menu" if you ever want the cinematic background back.
+          2. **A one-time warning** before the first launch: the screen WILL go black for a while (first launch of a game: 30-60 s) — that is normal loading, do not swipe the app away.
 
           ## How to test
 
-          1. Install over your existing build. The launcher opens in **portrait** again (that is correct — stock geometry; if it opens landscape, the install did not take).
-          2. Launch Half-Life 2 first, then Lost Coast, then Minerva from the TC tab.
-          3. If the screen is still black: Diagnostics -> Share all logs. If stock-parity shell + stock-parity manifest + byte-identical engine still fails where the original app works, the logs will finally isolate the remaining delta (application class, theme, signature) — and the next step would be sideloading the pinned original APK for one A/B session on the same content.
+          1. Install over your existing build.
+          2. Launch Half-Life 2. First launch still pays the one-time caches (30-60 s black — the dialog will tell you). The menu should then appear.
+          3. Quit to menu and relaunch: the menu should now appear in well under 15 seconds.
+          4. If the menu is STILL not there after 90+ seconds of black: Diagnostics -> Share all logs. THAT would be a genuinely new signature (see the 22:44:37 crash note below).
+
+          Note: one of your sessions (22:44:37) crashed at GL context creation — a different, one-off defect. If the app ever crashes instantly instead of going black, send that bundle; the exit witness now captures those too.
           NOTES_EOF
           )
           gh release create "$GITHUB_REF_NAME" dist/*.apk \

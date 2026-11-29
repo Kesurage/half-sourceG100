@@ -148,6 +148,13 @@ public final class Watchdog {
         //    shell is STOCK now and must stay untouched — the watchdog is a
         //    pure observer (thread dump + logcat tail + console tail + this
         //    signature line). No SDLActivity calls exist anymore.
+        //    v0.7.9 CONTEXT: the 2026-11-29 forensics showed the "dead
+        //    renderer" signature was, in every analyzable session, the
+        //    engine's NORMAL silent initialization + background-map load
+        //    (fog-cvar block at ~[10 s] -> first glyph at ~[34 s]) that the
+        //    user interrupted. v0.7.9 passes -nobackgroundlevel so the menu
+        //    paints in seconds; a black screen past T+45s NOW genuinely
+        //    merits this signature line — but it still only records.
         //    Every swap of a dead EGL window logs EGL_BAD_SURFACE; a starved
         //    visible surface floods NO_BUFFER_AVAILABLE. Both mean "engine
         //    alive, screen permanently black" — restart before the user has

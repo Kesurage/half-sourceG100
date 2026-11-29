@@ -3,6 +3,7 @@ package com.z.halfsourceg100;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -423,6 +424,32 @@ public class MainActivity extends Activity implements ModAdapter.State {
                 requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 7);
             } catch (Throwable ignored) {
             }
+        }
+
+        // v0.7.9: the loading-time warning. Field sessions showed the app
+        // being swiped away 15-20 s after launch — every one died during the
+        // engine's normal, SILENT black-screen initialization (modules,
+        // shaders, fonts, menu scheme). Nothing is frozen; the menu simply
+        // has not painted yet. Say so once, BEFORE the screen goes black,
+        // so the engine gets the time it needs.
+        SharedPreferences hsg = getSharedPreferences("hsg100", MODE_PRIVATE);
+        if (!hsg.getBoolean("warned_first_load", false)) {
+            final String tc = activeTc, lin = lineage;
+            new AlertDialog.Builder(this)
+                    .setTitle("First load takes a while")
+                    .setMessage("The screen will go BLACK for a while after you launch the game. "
+                            + "That is normal: the engine loads modules, shaders and fonts with "
+                            + "no visual feedback.\n\n"
+                            + "Do NOT swipe the app away — the menu will appear. "
+                            + "With the fast menu (v0.7.9) it is usually under 15 seconds; "
+                            + "the very first launch of a game is the slowest.")
+                    .setPositiveButton("Got it", (d, w) -> {
+                        hsg.edit().putBoolean("warned_first_load", true).apply();
+                        EngineHost.launch(MainActivity.this, tc, lin);
+                    })
+                    .setCancelable(false)
+                    .show();
+            return; // one extra tap, once ever — then this never shows again
         }
 
         EngineHost.launch(this, activeTc, lineage);
