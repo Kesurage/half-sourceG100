@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.util.Log;
 import java.io.File;
+import java.io.FileWriter;
 
 import me.nillerusr.G100Bridge;
 
@@ -108,6 +109,38 @@ public final class EngineHost {
     }
 
     /**
+     * v0.7.6: write a low-memory autoexec.cfg into the game dir before
+     * launch (only if absent — never override user tuning). Both 2026-11-29
+     * field deaths (our shell AND the stock nillerusr shell) happened in the
+     * same window: the map-load texture/lightmap storm on the 7.5 GB Mali
+     * device, 10-15 s after start. The engine's own crash file stayed empty,
+     * so LMK remains a live suspect. These settings roughly halve texture
+     * memory (picmip) and cap the sound mixer the engine greedily sizes on
+     * Android; if the crash stops with them in place, that is the answer.
+     */
+    private static void ensureSafeModeCfg(File gameDirFile) {
+        try {
+            File cfg = new File(gameDirFile, "cfg");
+            if (!cfg.isDirectory()) return; // not a real game dir: skip
+            File auto = new File(cfg, "autoexec.cfg");
+            if (auto.isFile()) return; // user (or a previous run) owns it
+            FileWriter w = new FileWriter(auto);
+            w.write("// half-sourceG100 v0.7.6 low-memory safe mode "
+                    + "(auto-generated; delete to retest defaults)\n"
+                    + "mat_picmip 2\n"
+                    + "mat_forceaniso 0\n"
+                    + "snd_mixahead 0.15\n"
+                    + "mat_antialias 0\n"
+                    + "r_lod 2\n"
+                    + "cl_forcepreload 1\n");
+            w.close();
+            Log.i(TAG, "low-memory autoexec.cfg written to " + auto);
+        } catch (Throwable t) {
+            Log.w(TAG, "safe-mode cfg not written: " + t);
+        }
+    }
+
+    /**
      * Start the bundled engine.
      *
      * v0.6.0 CONTRACT: gamedir must be argv-safe — the engine's Android entry
@@ -147,6 +180,7 @@ public final class EngineHost {
         String env = hsg.getString("engine_env", "").trim();
 
         SharedPreferences p = act.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
+        ensureSafeModeCfg(new File(new File(ModScanner.ROOT), gameDir));
         p.edit()
                 .putString("gamepath", ModScanner.ROOT)
                 .putString("argv", argv)

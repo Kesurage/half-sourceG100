@@ -333,6 +333,7 @@ public final class LogStore {
             case "crash.txt": return "crash report (native + Java)";
             case "engine-last.txt": return "last launch parameters";
             case "watchdog.txt": return "hang watchdog dumps (thread states)";
+            case "exitinfo.txt": return "OS exit records (ApplicationExitInfo: crash/LMK/ANR reason + tombstone)";
             default:
                 if (name.startsWith("logcat-")) return "logcat at launch";
                 if (name.startsWith("postmortem-"))

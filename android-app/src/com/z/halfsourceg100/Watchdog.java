@@ -152,6 +152,17 @@ public final class Watchdog {
         //    normal pre-first-frame window (splash timeout + menu init can
         //    starve the surface for a few seconds on slow storage); dump #2
         //    (T+45s) expects a long-stable picture.
+        //    v0.7.6: OBSERVER-ONLY. The 2026-11-29 12:56 field session proved
+        //    the engine was HEALTHILY mid-map-load ("Redownloading all
+        //    lightmaps", dead-end links resolving) while the surface had been
+        //    starving for 456 vsyncs = 7.6 s — a normal blocking load on slow
+        //    storage — and the recovery restart KILLED it. Worse, the restart
+        //    masks the real death mode (a mid-load process kill leaves no
+        //    watchdog evidence; the alarm relaunches into a fresh session).
+        //    The signature is still recorded above for diagnosis, but the
+        //    engine is never restarted by the watchdog again. If the picture
+        //    is truly dead the user relaunches; ExitWitness records why any
+        //    process actually died.
         if (lastBlastCount >= 0 || lastEglBadCount >= 0) {
             boolean dead = false;
             String why = "";
@@ -164,23 +175,13 @@ public final class Watchdog {
             }
             if (dead) {
                 Log.e(TAG, "watchdog: dead-renderer signature (" + why
-                        + ") — requesting renderer recovery");
-                boolean engineRunning = false;
-                boolean scheduled = false;
-                try {
-                    engineRunning = org.libsdl.app.SDLActivity.isEngineRunning();
-                    scheduled = engineRunning
-                            && org.libsdl.app.SDLActivity.requestRendererRecovery(why);
-                } catch (Throwable t) {
-                    Log.w(TAG, "renderer recovery call failed: " + t);
-                }
+                        + ") — OBSERVER-ONLY since v0.7.6, no restart");
                 try {
                     FileWriter w = new FileWriter(out, true);
                     w.write("\n[watchdog] dead-renderer signature: " + why
-                            + " — recovery " + (scheduled ? "scheduled (engine restart)"
-                            : engineRunning ? "NOT scheduled (restart budget spent)"
-                            : "NOT scheduled (engine thread not running)")
-                            + "\n");
+                            + " — observer-only since v0.7.6 (the 12:56 field "
+                            + "session was a healthy 7.6 s map load that the "
+                            + "restart killed); no recovery scheduled\n");
                     w.close();
                 } catch (IOException ignored) {
                 }

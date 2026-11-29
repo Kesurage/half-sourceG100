@@ -43,6 +43,13 @@ public class Hsg100App extends Application {
     public void onCreate() {
         super.onCreate();
 
+        // v0.7.6 "witness": read the OS's own record of how the previous
+        // process died (ApplicationExitInfo: native tombstone backtrace,
+        // LMK reason, ANR trace) BEFORE any of our machinery can muddle
+        // the evidence. Six versions of field crashes left no tombstone of
+        // their own; this is the post-mortem of last resort.
+        ExitWitness.capture(this);
+
         // v0.4.2: if the previous run was SIGKILLed (ANR), its logcat died
         // with it — capture the ring NOW, while the traces of the kill are
         // still in the buffer. Must run before anything logs this session.
