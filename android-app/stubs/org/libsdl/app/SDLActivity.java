@@ -6,18 +6,10 @@ package org.libsdl.app;
  * flavor APK). Referenced so our launcher can address it at compile time;
  * never dexed into the launcher-only flavor.
  *
- * v0.6.6: mirrors the new renderer-recovery API (isEngineRunning /
- * requestRendererRecovery) the Watchdog calls.
+ * v0.7.8: the engine flavor now ships the STOCK nillerusr SDLActivity
+ * verbatim (plus the API-30 storage branch). It exposes no hsg100
+ * methods, so this stub is empty - the launcher never touches the
+ * engine activity's internals anymore.
  */
 public class SDLActivity extends android.app.Activity {
-
-    /** True once the native engine thread has been started. */
-    public static boolean isEngineRunning() {
-        return false; // stub: no engine in this flavor
-    }
-
-    /** Last-resort renderer recovery (engine restart). Stub: no-op. */
-    public static boolean requestRendererRecovery(String reason) {
-        return false;
-    }
 }

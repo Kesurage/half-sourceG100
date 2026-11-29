@@ -144,7 +144,10 @@ public final class Watchdog {
             Log.w(TAG, "watchdog dump failed: " + e);
         }
 
-        // 4. v0.6.6 renderer-death check — see SDLActivity.requestRendererRecovery().
+        // 4. renderer-death signature (record-only). v0.7.8: the engine
+        //    shell is STOCK now and must stay untouched — the watchdog is a
+        //    pure observer (thread dump + logcat tail + console tail + this
+        //    signature line). No SDLActivity calls exist anymore.
         //    Every swap of a dead EGL window logs EGL_BAD_SURFACE; a starved
         //    visible surface floods NO_BUFFER_AVAILABLE. Both mean "engine
         //    alive, screen permanently black" — restart before the user has

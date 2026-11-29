@@ -27,7 +27,6 @@ import android.hardware.SensorManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Message;
 import android.text.InputType;
@@ -125,186 +124,6 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     // This is what SDL runs in. It invokes SDL_main(), eventually
     protected static Thread mSDLThread;
 
-    // ======================================================================
-    // hsg100 v0.6.6 -- renderer lifecycle hardening (the real black-screen
-    // fix; replaces the v0.6.4/v0.6.5 surface-stability gate + rebind kick,
-    // which made things WORSE -- see below).
-    //
-    // Field-log forensics (Lost Coast + TC mods, Nov 28 device logs):
-    //   T+0    engine starts (gate v2 waited for a "quiet landscape" surface)
-    //   T+10s  menu init done, background map starts loading
-    //   T+11.7s  Android replaces the SurfaceView surface (queue #1 -> #2,
-    //          first "BLASTBufferQueue: NO_BUFFER_AVAILABLE" line)
-    //   T+19s  engine's first eglSwapBuffers -> EGL_BAD_SURFACE, forever
-    //   T+44s  user kills the frozen black app
-    //
-    // SDL 2.0.17 DOES handle a replaced surface -- but only through its
-    // pause/backup/resume/restore sequence, which runs INSIDE THE ENGINE'S
-    // EVENT PUMP (Android_PumpEvents_Blocking, on the engine thread).
-    // During a long blocking map load the engine swaps frames (loading
-    // screen) WITHOUT pumping, so:
-    //   - the EGL window surface is destroyed and rebuilt on the new
-    //     ANativeWindow by onNativeSurfaceDestroyed/Created/Changed, but
-    //   - the GL context is never re-bound (eglMakeCurrent) to the new
-    //     surface -- that only happens in android_egl_context_restore(),
-    //     which needs the pump.
-    // Every swap then fails with EGL_BAD_SURFACE: permanent black screen
-    // with a live, "loading" engine.
-    //
-    // The original srceng-android app survives the same device because it
-    // starts the engine on the FIRST ready surface -- the menu renders its
-    // first frame early, the starting-window/surface churn happens while
-    // the engine is at the menu (pumping every frame), and the native
-    // pause/resume machinery recovers the surface invisibly.
-    //
-    // v0.6.6 therefore:
-    //   1. REMOVES the gate entirely -- stock SDL timing, like the original.
-    //   2. Adds resumeRetry() -- if the RESUMED transition could not run at
-    //      surfaceChanged time (focus lost during the swap), it is retried;
-    //      a missed nativeResume() would otherwise block the engine thread
-    //      forever on Android_ResumeSem.
-    //   3. Adds requestRendererRecovery() -- a last-resort watchdog-driven
-    //      process restart for the case where the recreation lands inside a
-    //      non-pumping map load. SDL 2.0.17 cannot rebind EGL from Java;
-    //      a clean restart on the (by then stable) surface is the only full
-    //      recovery. The Watchdog detects the dead-render signature
-    //      (EGL_BAD_SURFACE spam / NO_BUFFER flood) and calls this.
-    // ======================================================================
-    protected static boolean mResumeRetryPending = false;
-
-    /**
-     * True once the native engine thread has been started (SDLMain running).
-     */
-    public static boolean isEngineRunning() {
-        return mSDLThread != null && mSDLThread.isAlive();
-    }
-
-    /**
-     * v0.7.3: observer-only. The v0.6.6 implementation FORCED
-     * mNextNativeState=RESUMED and re-ran the state machine every second --
-     * during the portrait->landscape settle that could race the state machine
-     * exactly when the surface generation was being replaced (the forced
-     * RESUMED can run while the new surfaceChanged has not yet re-marked the
-     * surface ready, re-starting/pausing transitions against a dying
-     * surface). Since v0.7.3 the engine is never started before the task is
-     * settled in landscape, the original SDL state machine is sufficient;
-     * this hook now only records what happened for the field logs.
-     */
-    protected static void resumeRetry() {
-        if (!isEngineRunning()) {
-            return; // engine not up: the normal state machine applies
-        }
-        if (mResumeRetryPending) {
-            return;
-        }
-        mResumeRetryPending = true;
-        final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-        final Runnable retry = new Runnable() {
-            int attempts = 0;
-            @Override
-            public void run() {
-                if (!isEngineRunning()) {
-                    mResumeRetryPending = false;
-                    return;
-                }
-                if (mCurrentNativeState != NativeState.RESUMED) {
-                    Log.i(TAG, "hsg100: resumeRetry observer -- state "
-                            + mCurrentNativeState + " -> " + mNextNativeState
-                            + " (NOT forced; v0.7.3 observer-only)");
-                }
-                attempts++;
-                if (mCurrentNativeState != NativeState.RESUMED && attempts < 4) {
-                    h.postDelayed(this, 1000L); // 1s, 2s, 3s, 4s after the change
-                } else {
-                    mResumeRetryPending = false;
-                }
-            }
-        };
-        h.postDelayed(retry, 250L);
-    }
-
-    /**
-     * v0.6.6 last-resort renderer recovery. The watchdog calls this when the
-     * engine is running but every frame fails (dead EGL surface -- see the
-     * block comment above). SDL 2.0.17 has no Java-reachable way to rebind
-     * the GL context to the new surface while the engine is blocked in a
-     * map load, so the only full recovery is a process restart on what is
-     * by now a stable window. Guarded: at most 4 automatic restarts per
-     * 10 minutes (v0.7.1: raised from 2 -- the Nov 28 field logs hit the
-     * spent budget while the user was actively retesting, and the app just
-     * stayed black), or we would fight a really broken session in a loop.
-     *
-     * @return true when a restart was scheduled
-     */
-    public static boolean requestRendererRecovery(String reason) {
-        final SDLActivity act = mSingleton;
-        if (act == null) {
-            return false;
-        }
-        try {
-            final android.content.Context ctx = act.getApplicationContext();
-            final android.content.SharedPreferences sp =
-                    ctx.getSharedPreferences("hsg100", android.content.Context.MODE_PRIVATE);
-            final long now = android.os.SystemClock.elapsedRealtime();
-            long windowStart = sp.getLong("recovery_window", 0L);
-            int count = sp.getInt("recovery_count", 0);
-            if (now - windowStart > 10L * 60 * 1000) { // new 10-minute window
-                windowStart = now;
-                count = 0;
-            }
-            if (count >= 4) {
-                Log.e(TAG, "hsg100: renderer recovery requested but the restart "
-                        + "budget is spent (" + reason + ") -- leaving the engine "
-                        + "as-is; collect logs via the launcher diagnostics");
-                return false;
-            }
-            sp.edit().putLong("recovery_window", windowStart)
-                    .putInt("recovery_count", count + 1).commit();
-
-            // Re-launch THIS activity with the exact same launch extras.
-            android.content.Intent src = act.getIntent();
-            android.content.Intent relaunch = new android.content.Intent(ctx, SDLActivity.class);
-            relaunch.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
-            if (src != null && src.getExtras() != null) {
-                relaunch.putExtras(src.getExtras());
-            }
-            me.nillerusr.G100Bridge.prepare(ctx); // PKG_NAME static for the engine glue
-
-            android.app.AlarmManager am = (android.app.AlarmManager)
-                    ctx.getSystemService(android.content.Context.ALARM_SERVICE);
-            android.app.PendingIntent pi = android.app.PendingIntent.getActivity(
-                    ctx, 0, relaunch,
-                    android.app.PendingIntent.FLAG_UPDATE_CURRENT
-                            | android.app.PendingIntent.FLAG_IMMUTABLE);
-            // setAndAllowWhileIdle: no SCHEDULE_EXACT_ALARM permission needed,
-            // fires within a few seconds even in doze.
-            am.setAndAllowWhileIdle(android.app.AlarmManager.RTC,
-                    System.currentTimeMillis() + 1500L, pi);
-
-            // Tell the log pipeline this is a PLANNED restart (no post-mortem
-            // capture, no stale-log bundling on the next boot).
-            try {
-                com.z.halfsourceg100.SharedPreferencesEngine.markEngineEnd(ctx);
-                com.z.halfsourceg100.LogStore.writeLaunchMarker(ctx,
-                        "renderer-recovery restart " + new java.util.Date()
-                        + "\nreason=" + reason
-                        + "\nrestart=" + (count + 1) + " in this window");
-            } catch (Throwable ignored) {
-                // never let diagnostics break the recovery itself
-            }
-
-            Log.e(TAG, "hsg100: renderer dead (" + reason + ") -- restarting engine "
-                    + "process (restart " + (count + 1) + "/4 in 10 min)");
-            act.finish();
-            android.os.Process.killProcess(android.os.Process.myPid());
-            System.exit(0);
-            return true;
-        } catch (Throwable t) {
-            Log.e(TAG, "hsg100: renderer recovery failed: " + t);
-            return false;
-        }
-    }
-
     protected static SDLGenericMotionListener_API12 getMotionListener() {
         if (mMotionListener == null) {
             if (Build.VERSION.SDK_INT >= 26) {
@@ -391,48 +210,22 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         mCurrentNativeState = NativeState.INIT;
     }
 
-        final static int REQUEST_PERMISSIONS = 42;
+	final static int REQUEST_PERMISSIONS = 42;
 
-        public void applyPermissions( final String permissions[], final int code ) {
-                List<String> requestPermissions = new ArrayList<String>();
-                for( int i = 0; i < permissions.length; i++ ) {
-                        if( checkSelfPermission(permissions[i]) != PackageManager.PERMISSION_GRANTED )
-                                requestPermissions.add(permissions[i]);
-                }
+	public void applyPermissions( final String permissions[], final int code ) {
+		List<String> requestPermissions = new ArrayList<String>();
+		for( int i = 0; i < permissions.length; i++ ) {
+			if( checkSelfPermission(permissions[i]) != PackageManager.PERMISSION_GRANTED )
+				requestPermissions.add(permissions[i]);
+		}
 
-                if( !requestPermissions.isEmpty() ) {
-                        String[] requestPermissionsArray = new String[requestPermissions.size()];
-                        for( int i = 0; i < requestPermissions.size(); i++ )
-                                requestPermissionsArray[i] = requestPermissions.get(i);
-                        requestPermissions(requestPermissionsArray, code);
-                }
-        }
-
-        public void onRequestPermissionsResult( int requestCode,  String[] permissions,  int[] grantResults ) {
-                if( requestCode == REQUEST_PERMISSIONS ) {
-                        // half-sourceG100 patch: on API 30+ the only runtime permission left is
-                        // RECORD_AUDIO (voice chat) — storage is MANAGE_EXTERNAL_STORAGE, granted
-                        // by the launcher preflight, not requestable here. A denied mic must
-                        // never block the game.
-                        if( Build.VERSION.SDK_INT >= 30 ) {
-                                if( !Environment.isExternalStorageManager() ) {
-                                        Toast.makeText( this, R.string.srceng_launcher_error_no_permission, Toast.LENGTH_LONG ).show();
-                                        finish();
-                                        return;
-                                }
-                                maybeInit();
-                                return;
-                        }
-                        for( int grantResult : grantResults ) {
-                                if( grantResult == PackageManager.PERMISSION_DENIED ) {
-                                        Toast.makeText( this, R.string.srceng_launcher_error_no_permission, Toast.LENGTH_LONG ).show();
-                                        finish();
-                                        return;
-                                }
-                        }
-                        maybeInit();
-                }
-        }
+		if( !requestPermissions.isEmpty() ) {
+			String[] requestPermissionsArray = new String[requestPermissions.size()];
+			for( int i = 0; i < requestPermissions.size(); i++ )
+				requestPermissionsArray[i] = requestPermissions.get(i);
+			requestPermissions(requestPermissionsArray, code);
+		}
+	}
 
     public void init()
     {
@@ -488,7 +281,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
         if( !ValveActivity2.preInit(this, getIntent()) )
         {
-                mBrokenLibraries = true; // Funny hack, but should work
+        	mBrokenLibraries = true; // Funny hack, but should work
             mSingleton = this;
             AlertDialog.Builder dlgAlert = new AlertDialog.Builder(this);
             dlgAlert.setTitle(getResources().getString(R.string.srceng_launcher_error));
@@ -496,9 +289,9 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
             dlgAlert.setNegativeButton(R.string.srceng_launcher_set, new DialogInterface.OnClickListener() {
                 @Override
                 public void onClick(DialogInterface dialog, int id) {
-                        Intent intent = new Intent(SDLActivity.this, DirchActivity.class);
-                                        intent.addFlags(268435456);
-                                        startActivity(intent);
+                	Intent intent = new Intent(SDLActivity.this, DirchActivity.class);
+					intent.addFlags(268435456);
+					startActivity(intent);
                     mSingleton.finish();
                 }
             });
@@ -578,21 +371,6 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                 SDLActivity.onNativeDropFile(filename);
             }
         }
-
-        // hsg100 v0.6.6: (re-)arm the hang/dead-render watchdog HERE, from
-        // the launch extras. Normal launches already arm it via the launcher
-        // (EngineHost) — this re-arm only resets the dump timers slightly.
-        // The point is the renderer-recovery RESTART path: it relaunches
-        // this activity directly (alarm), bypassing the launcher, and the
-        // restarted session needs its own watchdog in case the replacement
-        // surface dies too.
-        try {
-            String gd = intent != null ? intent.getStringExtra("gamedir") : null;
-            com.z.halfsourceg100.Watchdog.arm(this,
-                    gd == null || gd.isEmpty() ? "hl2" : gd);
-        } catch (Throwable t) {
-            Log.w(TAG, "hsg100: watchdog arm failed: " + t);
-        }
     }
 
     // Setup
@@ -605,104 +383,44 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
 
         mIsInitCalled = false;
 
-        // half-sourceG100 v0.7.3 — THE RACE FIX. Every field session since
-        // v0.5.0 died the same way: this activity is launched while the task
-        // is still in PORTRAIT (the launcher is portrait), the manifest says
-        // sensorLandscape, so the task rotates ~100ms LATER — right when the
-        // engine is already initializing. On Android 12+ that rotation
-        // relayout REPLACES the SurfaceView's surface (BLAST queue #1 -> #2)
-        // and SDL 2.0.17's engine thread holds the EGL surface of the dead
-        // window forever: swaps "succeed", 500+ NO_BUFFER_AVAILABLE, black
-        // screen. The original app survives the identical rotation only by
-        // timing luck (its init lands differently relative to the rotation).
-        //
-        // Fix: NEVER create the SDL surface while the task is still in the
-        // wrong orientation. init() (which calls setContentView and starts
-        // the whole engine path) is delayed until the activity's own
-        // configuration reports landscape. Rotation of a
-        // configChanges-handling activity delivers onConfigurationChanged;
-        // we also poll a few times in case the config was already landscape
-        // at onCreate (fast path) or the change got lost.
-        if (getResources().getConfiguration().orientation
-                == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
-            maybeInit();
-        } else {
-            Log.i(TAG, "hsg100: task still portrait at SDL onCreate - deferring init until rotation settles");
-            // configChanges=orientation means we get onConfigurationChanged
-            // instead of a relaunch; poll as a belt-and-braces fallback.
-            final android.os.Handler h = new android.os.Handler(android.os.Looper.getMainLooper());
-            final int[] tries = { 0 };
-            final Runnable poll = new Runnable() {
-                @Override
-                public void run() {
-                    if (mIsInitCalled || isFinishing()) return;
-                    tries[0]++;
-                    if (getResources().getConfiguration().orientation
-                            == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
-                        Log.i(TAG, "hsg100: rotation settled after " + tries[0] + " poll(s) - starting init");
-                        maybeInit();
-                    } else if (tries[0] < 50) { // ~10s max
-                        h.postDelayed(this, 200L);
-                    } else {
-                        // give up and start anyway - the engine may still
-                        // survive (this is how it always worked before),
-                        // and the watchdog/recovery layers stay armed
-                        Log.w(TAG, "hsg100: orientation never settled - starting init anyway");
-                        maybeInit();
-                    }
-                }
-            };
-            h.postDelayed(poll, 100L);
-        }
-    }
-
-    /**
-     * v0.7.3: init() wrapper that keeps the permission gate. Storage on
-     * Android 11+ is MANAGE_EXTERNAL_STORAGE (granted by the launcher
-     * preflight); RECORD_AUDIO is optional (voice only, must not block).
-     */
-    protected void maybeInit() {
-        if (mIsInitCalled || isFinishing()) return;
-
-        if( Build.VERSION.SDK_INT >= 30 )
-        {
-            applyPermissions( new String[] { Manifest.permission.RECORD_AUDIO }, REQUEST_PERMISSIONS );
-
-            boolean storageOk = Environment.isExternalStorageManager()
-                || checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
-            if( storageOk )
+        // half-sourceG100 v0.7.8: stock flow, plus the ONE branch Android 11+
+        // requires. Storage there is MANAGE_EXTERNAL_STORAGE (granted by the
+        // launcher preflight, not requestable here); RECORD_AUDIO is voice
+        // chat only and must never block the game. Everything else in this
+        // file is the stock nillerusr shell verbatim — the v0.6.4-v0.7.7
+        // custom gates/retries/hooks are gone (see docs/STOCK-SHELL.md).
+        if( Build.VERSION.SDK_INT >= 30 ) {
+            if( android.os.Environment.isExternalStorageManager() )
                 init();
-        }
-        else if( Build.VERSION.SDK_INT >= 23 )
+            else {
+                Toast.makeText( this, R.string.srceng_launcher_error_no_permission, Toast.LENGTH_LONG ).show();
+                finish();
+            }
+        } else if( Build.VERSION.SDK_INT >= 23 ) {
             applyPermissions( new String[] { Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.RECORD_AUDIO }, REQUEST_PERMISSIONS );
 
-        if( Build.VERSION.SDK_INT < 30 &&
-            checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED &&
-            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED )
-            init();
+            if( checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED && 
+                checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED )
+                init();
+        }
     }
 
-    // v0.7.3: configChanges=orientation|screenSize... means rotation is
-    // delivered HERE, not as a relaunch. This is the primary trigger that
-    // un-defers init() after the portrait->landscape settle. (Merged with
-    // the stock locale-change handling below.)
-    @Override
-    public void onConfigurationChanged(Configuration newConfig) {
-        Log.v(TAG, "onConfigurationChanged()");
-        super.onConfigurationChanged(newConfig);
-
-        if (newConfig.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE) {
-            Log.i(TAG, "hsg100: rotation settled to landscape - un-deferring init");
-            maybeInit();
-        }
-
-        if (SDLActivity.mBrokenLibraries) {
-           return;
-        }
-
-        if (mCurrentLocale == null || !mCurrentLocale.equals(newConfig.locale)) {
-            mCurrentLocale = newConfig.locale;
-            SDLActivity.onNativeLocaleChanged();
+    public void onRequestPermissionsResult( int requestCode,  String[] permissions,  int[] grantResults ) {
+        if( requestCode == REQUEST_PERMISSIONS ) {
+            // half-sourceG100 v0.7.8: on API 30+ the only runtime permission
+            // is RECORD_AUDIO (optional); storage is MANAGE_EXTERNAL_STORAGE.
+            if( Build.VERSION.SDK_INT >= 30 ) {
+                init();
+                return;
+            }
+            for( int grantResult : grantResults ) {
+                if( grantResult == PackageManager.PERMISSION_DENIED ) {
+                    Toast.makeText( this, R.string.srceng_launcher_error_no_permission, Toast.LENGTH_LONG ).show();
+                    finish();
+                    return;
+                }
+            }
+            init();
         }
     }
 
@@ -833,6 +551,21 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
     }
 
     @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        Log.v(TAG, "onConfigurationChanged()");
+        super.onConfigurationChanged(newConfig);
+
+        if (SDLActivity.mBrokenLibraries) {
+           return;
+        }
+
+        if (mCurrentLocale == null || !mCurrentLocale.equals(newConfig.locale)) {
+            mCurrentLocale = newConfig.locale;
+            SDLActivity.onNativeLocaleChanged();
+        }
+    }
+
+    @Override
     protected void onDestroy() {
         Log.v(TAG, "onDestroy()");
 
@@ -955,13 +688,6 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
                     // Start up the C app thread and enable sensor input for the first time
                     // FIXME: Why aren't we enabling sensor input at start?
 
-                    // hsg100 v0.6.6: the v0.6.4/v0.6.5 surface-stability gate
-                    // used to hold the engine start here. It DELAYED the first
-                    // frame past the starting-window timeout, which pushed the
-                    // surface recreation into the non-pumping map load -- the
-                    // exact black-screen it tried to prevent. Stock timing is
-                    // what the original engine app uses; keep it (the new
-                    // renderer recovery in the Watchdog covers the rest).
                     mSDLThread = new Thread(new SDLMain(), "SDLThread");
                     mSurface.enableSensor(Sensor.TYPE_ACCELEROMETER, true);
                     mSDLThread.start();
@@ -2093,14 +1819,14 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     // Called when we have a valid drawing surface
     @Override
     public void surfaceCreated(SurfaceHolder holder) {
-        Log.i("SDL", "hsg100 surfaceCreated");
+        Log.v("SDL", "surfaceCreated()");
         SDLActivity.onNativeSurfaceCreated();
     }
 
     // Called when we lose the surface
     @Override
     public void surfaceDestroyed(SurfaceHolder holder) {
-        Log.i("SDL", "hsg100 surfaceDestroyed");
+        Log.v("SDL", "surfaceDestroyed()");
 
         // Transition to pause, if needed
         SDLActivity.mNextNativeState = SDLActivity.NativeState.PAUSED;
@@ -2114,14 +1840,7 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
     @Override
     public void surfaceChanged(SurfaceHolder holder,
                                int format, int width, int height) {
-        Log.i("SDL", "hsg100 surfaceChanged " + width + "x" + height);
-        // v0.6.6: a surface change under a RUNNING engine means Android
-        // replaced the window surface. SDL's native side rebuilds the EGL
-        // surface in onNativeSurfaceChanged(), but the GL context rebind
-        // needs the engine's event pump to see the resume semaphore. If the
-        // RESUMED transition below is skipped (transient focus loss is the
-        // classic cause), retry it -- see resumeRetry() up in SDLActivity.
-        SDLActivity.resumeRetry();
+        Log.v("SDL", "surfaceChanged()");
 
         if (SDLActivity.mSingleton == null) {
             return;
@@ -2189,7 +1908,7 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
         }
 
         if (skip) {
-           Log.i("SDL", "hsg100 surfaceChanged SKIPPED (wrong orientation) " + mWidth + "x" + mHeight);
+           Log.v("SDL", "Skip .. Surface is not ready.");
            mIsSurfaceReady = false;
            return;
         }
@@ -2199,7 +1918,6 @@ class SDLSurface extends SurfaceView implements SurfaceHolder.Callback,
 
         /* Surface is ready */
         mIsSurfaceReady = true;
-        Log.i("SDL", "hsg100 surface READY " + mWidth + "x" + mHeight + " - engine may start");
 
         SDLActivity.mNextNativeState = SDLActivity.NativeState.RESUMED;
         SDLActivity.handleNativeState();

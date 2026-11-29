@@ -63,25 +63,24 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES=$(cat <<'NOTES_EOF'
-          Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over v0.6.x/v0.7.x — same signature, your content in /sdcard/srceng is untouched). Install guide: docs/launcher.md, full diagnosis: docs/FIELD-DIAGNOSIS-v0.7.7.md.
+          Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over v0.6.x/v0.7.x — same signature, your content in /sdcard/srceng is untouched). Install guide: docs/launcher.md, full diagnosis + repro commands: docs/STOCK-SHELL.md.
 
-          ## v0.7.7 — manifest parity with the working original app
+          ## v0.7.8 — the stock shell (parity by construction)
 
-          (v0.7.5/v0.7.6 were committed to main but never tagged/released — this release carries their content too: stock-shell roll-forward, witness post-mortems, observer-only watchdog, low-memory safe mode.)
+          Your v0.7.7 log did exactly what an experiment should: it disproved the theory. The landscape lock worked perfectly — the surface was created **exactly once**, no rotation, no re-layout churn — and the engine **still** never presented a frame (569 NO_BUFFER_AVAILABLE at T+15s, zero EGL errors). Rotation was never the killer.
 
-          Your Nov 29 logs finally arrived readable, and they changed the diagnosis. The engine was NEVER the problem and never stopped running: client/server/GameUI loaded, fonts loaded, the menu processed your taps (button rollover sounds attempted), the 12:56 session even ran a full map load (tickrate 66.7, lightmaps redownloading). What never happened in ANY session: **a single frame presented to the visible surface** — 794 vsyncs with zero buffers, and zero EGL errors, meaning the engine was swapping successfully into an EGL surface that was not the visible window's. A live engine painting into a detached surface.
+          That left one variable standing: our own engine shell. So this release removed it from the equation entirely:
 
-          Every Java-side gate since v0.6.4 failed because none of them addressed why the surface detaches. This release closes the two remaining differences between our APK and the original srceng-android app that runs the SAME engine binaries fine on the SAME phone:
-
-          1. **`android.max_aspect = 9999.0` + `android.allow_multiple_resumed_activities = true` (manifest parity).** The original declares both; we declared neither. On a 2.28:1 display (680x1549) with targetSdk 24, a fixed-orientation activity without max_aspect gets legacy aspect-ratio compatibility on Android 14 — the system letterboxes/re-parents the window, and that relayout replaces the SurfaceView surface under SDL 2.0.17 while the engine binds EGL to it. Letterbox off = no re-parent = the surface the engine binds is the surface on screen.
-          2. **The launcher home is now landscape-locked (`sensorLandscape`).** The launcher used to be portrait, so every engine start forced a portrait-to-landscape task rotation ~100ms after the engine activity was created — precisely during surface init (the v0.7.3 rotation race, which v0.7.3 only tried to win with a pre-rotation sleep hack, now removed). With the task landscape from app-open, the engine activity is created directly in its final orientation: **the race cannot start.** This is strictly stronger than the original app's approach.
+          1. **Every engine .so verified byte-identical** to the pinned working pack (cmp, all 27 libraries) — the engine itself was never the problem.
+          2. **The working app's decompiled dex contains none of our custom code** — its SDLActivity is the stock nillerusr class. Our tree — despite the v0.7.5 "stockshell" commit message — still carried ~500 lines of custom gates, retry hooks and watchdog re-arms that no working build ever ran. A genuinely stock shell had never actually shipped. Until now.
+          3. **v0.7.8 ships the stock shell verbatim**: stock SDLActivity (only the R-import rename and one Android-11+ storage permission branch differ, both off the render path), stock launch flow — portrait launcher, rotation at engine start, plain startActivity — exactly the flow the working app uses on every launch, and the flow your only-ever-healthy session (12:56, full map load) ran.
+          4. The silent autoexec.cfg write is gone, the watchdog is a pure observer that never touches the engine activity, and the manifest matches the working app's geometry (portrait launcher, sensorLandscape engine, same intent-filter).
 
           ## How to test
 
-          1. Install over your existing build. The launcher now opens in landscape.
-          2. Launch **Half-Life 2** first: the VGUI main menu should now actually appear (this is the moment every previous release failed at).
-          3. Then Lost Coast, then Minerva (metastasis) from the TC tab.
-          4. If anything still misbehaves: Diagnostics → Share all logs as zip. The watchdog will again record the surface/starve counts — but this time also check whether the launcher itself opened in landscape (it must; if it opens portrait, the install did not take the new manifest).
+          1. Install over your existing build. The launcher opens in **portrait** again (that is correct — stock geometry; if it opens landscape, the install did not take).
+          2. Launch Half-Life 2 first, then Lost Coast, then Minerva from the TC tab.
+          3. If the screen is still black: Diagnostics -> Share all logs. If stock-parity shell + stock-parity manifest + byte-identical engine still fails where the original app works, the logs will finally isolate the remaining delta (application class, theme, signature) — and the next step would be sideloading the pinned original APK for one A/B session on the same content.
           NOTES_EOF
           )
           gh release create "$GITHUB_REF_NAME" dist/*.apk \

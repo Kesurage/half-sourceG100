@@ -6,8 +6,8 @@
      permission gates fixed (scoped storage / optional mic). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.z.halfsourceg100"
-    android:versionCode="22"
-    android:versionName="0.7.7">
+    android:versionCode="23"
+    android:versionName="0.7.8">
 
     <!-- v0.7.2: targetSdk 34 -> 24. THE render fix. On Android 12+ a high
          targetSdk forces SurfaceView onto the BLAST/sync-transaction path
@@ -72,23 +72,21 @@
         <meta-data android:name="android.max_aspect" android:value="9999.0" />
         <meta-data android:name="android.allow_multiple_resumed_activities" android:value="true" />
 
-        <!-- v0.7.7 — launcher home is LANDSCAPE-LOCKED BY CONSTRUCTION.
-             The launcher UI used to be portrait while the engine activity
-             is sensorLandscape, so EVERY engine start forced a
-             portrait->landscape task rotation ~100ms after the engine
-             activity was created - precisely while the engine initializes
-             its surface (the v0.7.3 'rotation race'). v0.7.3 tried to win
-             that race with a pre-rotation hack + deferred init; v0.7.7
-             removes the race instead: the task is landscape from the
-             moment the app opens, the engine activity is created directly
-             in its final orientation, no rotation relayout ever happens.
-             The UI (status + tabs + ListView) works unchanged in
-             landscape. -->
+        <!-- v0.7.8 — STOCK LAUNCH GEOMETRY. The launcher home is UNSPECIFIED
+             (portrait on a phone, exactly like the stock nillerusr app whose
+             engine runs fine on this exact device). v0.7.7 landscape-locked
+             the launcher to kill the launch rotation — the surface was then
+             created exactly once with zero churn and the engine STILL never
+             presented a frame (569+ NO_BUFFER_AVAILABLE), disproving the
+             rotation-race theory for good. The stock app starts its engine
+             through that same rotation every single launch and survives; we
+             stop fighting the platform and reproduce its flow exactly:
+             portrait launcher -> SDLActivity (sensorLandscape) -> task
+             rotates -> stock SDL state machine handles it. -->
         <activity
             android:name=".MainActivity"
             android:label="@string/app_name"
             android:launchMode="singleTask"
-            android:screenOrientation="sensorLandscape"
             android:windowSoftInputMode="adjustResize|stateHidden"
             android:exported="true">
             <intent-filter>
@@ -105,7 +103,12 @@
             android:screenOrientation="sensorLandscape"
             android:launchMode="singleTask"
             android:configChanges="layoutDirection|locale|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|keyboard|keyboardHidden|navigation"
-            android:exported="false" />
+            android:exported="true">
+            <intent-filter>
+                <action android:name="org.libsdl.app.SDLACTIVITY" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
 
         <!-- engine-side directory picker (gameinfo-missing dialog fallback) -->
         <activity
@@ -116,10 +119,8 @@
         <!-- engine update checker (not used by our launcher, kept for source parity) -->
         <service android:name="me.nillerusr.UpdateService" android:stopWithTask="false" />
 
-        <activity android:name=".DiagnosticsActivity" android:exported="false"
-            android:screenOrientation="sensorLandscape" />
-        <activity android:name=".SettingsActivity" android:exported="false"
-            android:screenOrientation="sensorLandscape" />
+        <activity android:name=".DiagnosticsActivity" android:exported="false" />
+        <activity android:name=".SettingsActivity" android:exported="false" />
 
         <!-- v0.4.2: exposes log files to share targets (read-only, logs dir only) -->
         <provider

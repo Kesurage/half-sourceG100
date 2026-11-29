@@ -109,38 +109,6 @@ public final class EngineHost {
     }
 
     /**
-     * v0.7.6: write a low-memory autoexec.cfg into the game dir before
-     * launch (only if absent — never override user tuning). Both 2026-11-29
-     * field deaths (our shell AND the stock nillerusr shell) happened in the
-     * same window: the map-load texture/lightmap storm on the 7.5 GB Mali
-     * device, 10-15 s after start. The engine's own crash file stayed empty,
-     * so LMK remains a live suspect. These settings roughly halve texture
-     * memory (picmip) and cap the sound mixer the engine greedily sizes on
-     * Android; if the crash stops with them in place, that is the answer.
-     */
-    private static void ensureSafeModeCfg(File gameDirFile) {
-        try {
-            File cfg = new File(gameDirFile, "cfg");
-            if (!cfg.isDirectory()) return; // not a real game dir: skip
-            File auto = new File(cfg, "autoexec.cfg");
-            if (auto.isFile()) return; // user (or a previous run) owns it
-            FileWriter w = new FileWriter(auto);
-            w.write("// half-sourceG100 v0.7.6 low-memory safe mode "
-                    + "(auto-generated; delete to retest defaults)\n"
-                    + "mat_picmip 2\n"
-                    + "mat_forceaniso 0\n"
-                    + "snd_mixahead 0.15\n"
-                    + "mat_antialias 0\n"
-                    + "r_lod 2\n"
-                    + "cl_forcepreload 1\n");
-            w.close();
-            Log.i(TAG, "low-memory autoexec.cfg written to " + auto);
-        } catch (Throwable t) {
-            Log.w(TAG, "safe-mode cfg not written: " + t);
-        }
-    }
-
-    /**
      * Start the bundled engine.
      *
      * v0.6.0 CONTRACT: gamedir must be argv-safe — the engine's Android entry
@@ -180,7 +148,14 @@ public final class EngineHost {
         String env = hsg.getString("engine_env", "").trim();
 
         SharedPreferences p = act.getSharedPreferences(PREFS, Activity.MODE_PRIVATE);
-        ensureSafeModeCfg(new File(new File(ModScanner.ROOT), gameDir));
+        // v0.7.8: the v0.7.6 low-memory autoexec.cfg is GONE. Two reasons:
+        // (1) the stock app never writes one, and we are now stock-parity
+        //     everywhere on the engine path (the only way left to explain
+        //     the dead renderer is a delta from stock — every one must go);
+        // (2) the engine log shows "Unknown command cl_forcepreload" — that
+        //     cvar does not exist in this engine build, so the file was
+        //     partly inert anyway. If the LMK suspicion returns, re-add it
+        //     as an explicit user-facing toggle, never a silent write.
         p.edit()
                 .putString("gamepath", ModScanner.ROOT)
                 .putString("argv", argv)
@@ -233,15 +208,13 @@ public final class EngineHost {
         it.putExtra("gamelibdir", act.getApplicationInfo().nativeLibraryDir);
         if (!vpkPath.isEmpty()) it.putExtra("vpk", vpkPath);
 
-        // v0.7.7: the v0.7.3 pre-rotation hack (setRequestedOrientation +
-        // 350ms UI-thread sleep before startActivity) is REMOVED. The
-        // launcher home is now sensorLandscape in the manifest, so the
-        // task is already in the engine activity's orientation from the
-        // moment the app opens - there is no portrait->landscape rotation
-        // to pre-empt, and the sleep only blocked the UI thread while the
-        // window manager was working. This is also exactly how the working
-        // original app launches its engine activity (startActivity, no
-        // orientation manipulation).
+        // v0.7.8: STOCK LAUNCH. startActivity, no orientation manipulation,
+        // no delays - exactly the stock nillerusr flow that works on this
+        // device: portrait launcher -> sensorLandscape engine activity ->
+        // the task rotates -> the stock SDL state machine handles it. The
+        // v0.7.7 experiment proved rotation is NOT the killer (surface
+        // created once, zero churn, still 0 frames), so there is nothing
+        // left to time against: every non-stock delta is now gone.
         act.startActivity(it);
     }
 }
