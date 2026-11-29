@@ -30,19 +30,21 @@ jobs:
       - name: Build tier2 JNI libraries (aarch64 + armv7a)
         run: bash scripts/build-jni.sh all
 
-      # Since v0.7.0 the ENGINE is built from source too (open tree:
-      # AruMoon/source-engine @ 87150cc028 + engine-patches/). The script
-      # sets up its own toolchain (NDK r10e + Clang 16.0.6 + ccache), clones
-      # the pinned commit, applies our patches and builds aarch64/togles.
-      - name: Build the engine from source (aarch64, togles/GLES3)
-        run: bash scripts/build-engine-aarch64.sh
-
+      # v0.7.4: the ENGINE is NO LONGER built from source in releases.
+      # The self-built engine (v0.7.0-v0.7.3) was a moving target: identical
+      # source, submodules and patches still produced a different libengine.so
+      # on every CI run (nondeterministic build), and the field results
+      # regressed — v0.7.3 died at [3.9s] in game-shader warmup, earlier
+      # than any pinned-pack session ever did. Releases now bundle the
+      # PINNED v1.17.0025 binaries (checksum-verified by
+      # scripts/make-launcher-apk.sh, ENGINE_SHA256): the set that reached
+      # full menu init on the field device in every v0.6.x session. The
+      # self-build path stays available for experiments via
+      # scripts/build-engine-aarch64.sh + ENGINE_DIR, but is not shipped.
       - name: Build launcher-only APK
         run: bash scripts/make-launcher-apk.sh
 
       - name: "Build merged engine APK (ONE APK: manager + engine)"
-        env:
-          ENGINE_DIR: ${{ github.workspace }}/../engine-build/source-engine/build
         run: bash scripts/make-launcher-apk.sh --with-engine
 
       - uses: actions/upload-artifact@v4
