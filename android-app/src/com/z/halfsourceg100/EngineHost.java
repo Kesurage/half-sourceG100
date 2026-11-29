@@ -233,30 +233,15 @@ public final class EngineHost {
         it.putExtra("gamelibdir", act.getApplicationInfo().nativeLibraryDir);
         if (!vpkPath.isEmpty()) it.putExtra("vpk", vpkPath);
 
-        // v0.7.3 — kill the launch-time rotation race at the SOURCE. The
-        // launcher UI is portrait; the engine activity is sensorLandscape.
-        // Starting the engine while the task is still portrait forces a
-        // portrait->landscape rotation ~100ms later, exactly while the
-        // engine initializes — on Android 12+ that rotation relayout
-        // replaces the SurfaceView's surface under the engine (the
-        // black-screen bug of every release since v0.5.0). Rotating the
-        // task BEFORE the engine activity exists means SDLActivity is
-        // created directly in its final orientation: no mid-init surface
-        // swap ever happens. (SDLActivity additionally defers init until
-        // the configuration is landscape as a second gate.)
-        try {
-            boolean alreadyLandscape = act.getResources().getConfiguration().orientation
-                    == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
-            if (!alreadyLandscape) {
-                act.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
-                // give the WM one frame to apply the rotation before the
-                // engine activity lands on top of it
-                try { Thread.sleep(350); } catch (InterruptedException ignored) {}
-            }
-        } catch (Throwable t) {
-            Log.w(TAG, "pre-rotation failed (engine still guarded by its own gate): " + t);
-        }
-
+        // v0.7.7: the v0.7.3 pre-rotation hack (setRequestedOrientation +
+        // 350ms UI-thread sleep before startActivity) is REMOVED. The
+        // launcher home is now sensorLandscape in the manifest, so the
+        // task is already in the engine activity's orientation from the
+        // moment the app opens - there is no portrait->landscape rotation
+        // to pre-empt, and the sleep only blocked the UI thread while the
+        // window manager was working. This is also exactly how the working
+        // original app launches its engine activity (startActivity, no
+        // orientation manipulation).
         act.startActivity(it);
     }
 }
