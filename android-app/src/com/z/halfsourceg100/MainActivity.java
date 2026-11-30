@@ -437,13 +437,16 @@ public class MainActivity extends Activity implements ModAdapter.State {
             final String tc = activeTc, lin = lineage;
             new AlertDialog.Builder(this)
                     .setTitle("First load takes a while")
-                    .setMessage("The screen will go BLACK for a while after you launch the game. "
-                            + "That is normal: the engine loads modules, shaders, fonts and the "
-                            + "menu background scene with no visual feedback.\n\n"
-                            + "Do NOT swipe the app away — the menu WILL appear. The first launch "
-                            + "is the slowest (up to a minute); later launches are much faster "
-                            + "because the content cache stays warm.\n\n"
-                            + "When you quit the game, the launcher restarts automatically "
+                    .setMessage("What you will see:\n\n"
+                            + "1. BLACK SCREEN for 10-30 seconds while the engine loads — "
+                            + "do NOT swipe the app away.\n\n"
+                            + "2. Then the MENU appears with a semi-transparent diagnostic "
+                            + "panel on top showing a few red text lines. That panel is the "
+                            + "engine console — it looks like errors, but the lines are "
+                            + "harmless (missing menu sounds). The menu is fully live UNDER "
+                            + "and AROUND the panel: tap your game directly.\n\n"
+                            + "3. The panel disappears on its own once a map starts loading.\n\n"
+                            + "4. When you quit the game, the launcher restarts automatically "
                             + "(about 1 second) — that is normal: it guarantees every game "
                             + "start is a clean one.")
                     .setPositiveButton("Got it", (d, w) -> {

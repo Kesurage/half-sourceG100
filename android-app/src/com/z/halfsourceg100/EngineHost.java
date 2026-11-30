@@ -135,23 +135,41 @@ public final class EngineHost {
         SharedPreferences hsg = act.getSharedPreferences("hsg100", Activity.MODE_PRIVATE);
         // v0.8.0: NO -console. The 2026-11-30 field screenshot (09:11:21)
         // finally showed what the user was actually looking at: the
-        // DEVELOPER CONSOLE overlay, opened at startup by -console, sitting
-        // on top of a main menu that was alive and interactive behind it
-        // (button-rollover sounds in the same session prove they were
-        // tapping menu items around/under the panel). We passed -console
-        // since v0.5.0 for debuggability; -condebug alone writes the same
-        // text to console.log, so nothing diagnostic is lost. It is stripped
-        // from stored prefs too (they kept resurrecting the overlay), and
-        // users who genuinely want the overlay can re-add it in Settings.
+        // v0.8.2 — BACK TO THE ONLY PROVEN-STABLE-AND-VISIBLE CONFIG.
+        // The v0.8.1 field bundle (2026-11-30 12:27-12:28) settled it with
+        // hard data:
+        //   - background map ON (our v0.8.1 default, the "heartbeat"): the
+        //     engine SIGSEGVs ~14-15 s into the background01 load, inside
+        //     libmaterialsystem.so right after malformed water materials
+        //     ("need to set $abovewater for nature/water_minerva_beneath" /
+        //     "water_ati_*") — on BOTH metastasis (pid 29089, 357 MB) and
+        //     lostcoast (pid 29090, 300 MB). Engine-level bug + broken
+        //     water material defs in the game data; nothing the launcher
+        //     can patch from Java.
+        //   - a third abort (pid 28139) hit the same subsystem during
+        //     engine teardown after a completed session (nativeQuit ->
+        //     materialsystem/scudo).
+        //   - meanwhile the exit records confirm every background-OFF
+        //     session was stable: v0.7.9 09:11 (console ON) — menu VISIBLE
+        //     behind the console panel, interactive at 11.8 s, no crash,
+        //     clean swipe at 09:12; v0.8.0 11:51 (console OFF) — no crash
+        //     but a headless menu (no repaint heartbeat).
+        // So the default is now exactly the 09:11 config: -console (the
+        // heartbeat that makes the menu paint — the translucent panel with
+        // a few red missing-sound lines at the top is EXPECTED; the menu is
+        // live under/around it and the console hides itself once a map
+        // starts), background map OFF (skips the crashing water path), and
+        // the v0.8.0 one-run-per-process reaper for clean relaunches.
         String extraArgs = hsg.getString("extra_args", "").trim();
-        if (extraArgs.isEmpty()) extraArgs = "-condebug";
+        if (extraArgs.isEmpty()) extraArgs = "-console -condebug";
 
         // -condebug: engine writes console.log — the single most valuable file
         // when a run dies. -novid: skip the Bink intro (old hang point, and the
         // new engine still pays startup time for it).
+        // -console: presentation heartbeat + diagnostic panel (see above).
         if (!extraArgs.contains("-condebug")) extraArgs = extraArgs + " -condebug";
         if (!extraArgs.contains("-novid")) extraArgs = extraArgs + " -novid";
-        extraArgs = extraArgs.replace("-console", "").replaceAll("\\s+", " ").trim();
+        if (!extraArgs.contains("-console")) extraArgs = extraArgs + " -console";
 
         // v0.8.1 — THE PRESENTATION HEARTBEAT. The v0.8.0 field session
         // (2026-11-30 11:51, argv "-condebug -novid -nobackgroundlevel")
@@ -173,15 +191,12 @@ public final class EngineHost {
         // invalidates — v0.8.0 was the first build with NEITHER heartbeat,
         // and it ran the menu headless.
         //
-        // So: keep the background map (the engine's own heartbeat — how HL2
-        // is meant to show the menu). v0.7.9's fear of a ~25 s silent load
-        // was overstated: the warm-cache session loaded it in 7.6 s, and
-        // the earlier "never appears in 60 s" sessions were killed by OUR
-        // own restart timer before the menu could show. We now never
-        // auto-restart (observer watchdog since v0.7.6 + one-run-per-process
-        // reaper in v0.8.0), so a longer silent load is safe — and the
-        // first-load dialog explains it. -console stays OFF (v0.8.0).
-        boolean skipBackground = hsg.getBoolean("background_level", false);
+        // Background map OFF by default (skipBackground=true): the load
+        // crashes in libmaterialsystem.so on the broken water materials
+        // (see the v0.8.2 block above). "Fast menu" ON in Settings restores
+        // the cinematic background for users whose game data has intact
+        // water defs — at the risk of the same crash.
+        boolean skipBackground = hsg.getBoolean("background_level", true);
         if (skipBackground && !extraArgs.contains("-nobackgroundlevel"))
             extraArgs = extraArgs + " -nobackgroundlevel";
         String argv = extraArgs;

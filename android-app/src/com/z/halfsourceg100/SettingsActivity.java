@@ -43,21 +43,20 @@ public class SettingsActivity extends Activity {
                         ? "none — vanilla Half-Life 2" : activeTc + "  (-game " + activeTc + ")");
 
         extraArgs = findViewById(R.id.extra_args);
-        extraArgs.setText(prefs.getString("extra_args", "-condebug"));
+        extraArgs.setText(prefs.getString("extra_args", "-console -condebug"));
 
         engineEnv = findViewById(R.id.engine_env);
         engineEnv.setText(prefs.getString("engine_env", "LIBGL_USEVBO=0"));
 
-        // v0.8.1: fast-menu toggle — adds -nobackgroundlevel to the engine
-        // command line (the engine's own switch, cl_main.cpp). v0.8.0 field
-        // evidence: with NO background map AND no console overlay the vgui
-        // surface never repaints (nothing invalidates it every frame) and
-        // the menu runs headless — black screen, clicks still register. The
-        // background map IS the presentation heartbeat, so default OFF now
-        // ("fast menu" unchecked). Only check it if you prefer a shorter
-        // silent load and accept a possibly-black menu.
+        // v0.8.2: fast-menu toggle — adds -nobackgroundlevel. Default ON:
+        // the background map load crashes in libmaterialsystem.so on the
+        // broken water materials shipped in the current game data (field
+        // evidence 2026-11-30 12:28, both metastasis and lostcoast). The
+        // console overlay (always on by default) provides the menu repaint
+        // heartbeat instead. Uncheck only if you replaced the water
+        // materials and want the cinematic background.
         fastMenu = findViewById(R.id.fast_menu);
-        fastMenu.setChecked(prefs.getBoolean("background_level", false));
+        fastMenu.setChecked(prefs.getBoolean("background_level", true));
 
         Button save = findViewById(R.id.save);
         save.setOnClickListener(v -> {

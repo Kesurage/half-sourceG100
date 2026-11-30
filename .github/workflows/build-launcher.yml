@@ -65,21 +65,25 @@ jobs:
           NOTES=$(cat <<'NOTES_EOF'
           Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over previous versions — same signature, your content in /sdcard/srceng is untouched).
 
-          ## v0.8.1 — the menu was ALIVE, the screen just never got a frame
+          ## v0.8.2 — why v0.8.1 crashed, and the honest config
 
-          Your v0.8.0 logs are unambiguous: the engine booted perfectly, the menu was fully interactive (your clicks produced button sounds from second 14 to second 31, and the New Game dialog actually OPENED) — but **zero frames were ever sent to the screen**. You were playing the whole menu blind.
+          Your logs pinpointed the v0.8.1 crash: the menu background scene (which I re-enabled in v0.8.1 to force the menu to repaint) loads the game data's WATER materials, and those material definitions are malformed (`$abovewater` missing) in both Minerva: Metastasis AND Lost Coast. The engine's material system crashes while building them — a segfault inside libmaterialsystem.so ~14-15 seconds into the load, on both games, plus a related abort during engine shutdown. That is an engine-level bug triggered by the game data — nothing I can patch from the launcher side.
 
-          Why: v0.8.0 removed the console overlay (which, while ugly, forced the menu surface to repaint every frame — your screenshot showed the menu was visible behind it). The HL2 main menu over a static background never repaints itself, so with nothing forcing a repaint the screen stayed black. v0.8.0 was the first build with neither the console nor the menu background scene — two "heartbeats" off at once.
+          So v0.8.2 returns to the ONE configuration your logs prove is both stable AND visible — the exact config from this morning's screenshot session (menu visible, clickable, zero crashes):
 
-          v0.8.1 turns the engine's own heartbeat back on: the classic menu background scene (the cityscape that slowly pans behind the HL2 menu) renders continuously and forces the menu to repaint every frame — exactly how the game is meant to look.
+          - The translucent diagnostic panel with a few red text lines WILL be on top of the menu. Those red lines are harmless (missing menu sounds). **The menu is live under and around it** — tap your game directly.
+          - The panel disappears on its own once a map starts loading (in-game rendering repaints the screen every frame on its own).
+          - The menu background scene stays OFF (it is the crash path). First-load wait is 10-30 seconds instead of up to a minute.
+          - The relaunch fix stays: quitting the game restarts the launcher (~1 s).
 
-          What to expect:
+          The first-launch dialog now explains all of this up front, so the red panel is not a surprise.
 
-          1. **First launch: black screen can last up to a minute.** That is the background scene loading. Do NOT swipe the app away — this is the same first-load wait as always, now with a guaranteed visible menu at the end. Later launches are much faster (your logs show the warm cache loads it in ~8 seconds).
-          2. When the menu appears you should see the HL2 cityscape behind the menu buttons — not a black void.
-          3. Console overlay stays gone (no red error text panel); the auto-restart after quitting the game stays (it fixes the second-launch crash).
+          ## What remains (engine-side, needs the engine source)
 
-          If after 90 seconds the menu still hasn't appeared, send the diagnostics bundle.
+          1. Water materials with missing `$abovewater` crash the material system during map load — the affected .vmt files would need repair/replacement, or an engine patch to the WaterShader path.
+          2. The same subsystem aborts during engine shutdown after a session. Practical effect is limited (the process ends either way, so the next launch is always fresh), but it should be fixed too.
+
+          If you want to try the cinematic background anyway: Settings, uncheck "Fast menu" — knowing it may hit the same crash until the water materials are fixed.
           NOTES_EOF
           )
           gh release create "$GITHUB_REF_NAME" dist/*.apk \
