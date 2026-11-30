@@ -153,25 +153,35 @@ public final class EngineHost {
         if (!extraArgs.contains("-novid")) extraArgs = extraArgs + " -novid";
         extraArgs = extraArgs.replace("-console", "").replaceAll("\\s+", " ").trim();
 
-        // v0.7.9 — THE BLACK-SCREEN FIX. Every "dead renderer" field session
-        // since v0.5.0 was this: the engine boots fine to the main menu
-        // (last log lines: the fog_* cheat-cvar block from the config exec),
-        // then GameUI's startupmenu path runs "map_background background01" —
-        // a FULL background map load that takes ~25 s of silent black screen
-        // on this device's shared storage (field session 17:28: fog cvars at
-        // [9.2 s], first glyph paint at [34.5 s], user was tapping menu
-        // buttons at [60 s]). Every later session was swiped away ~15-20 s
-        // in — during that silent window. The surface never starves because
-        // the renderer is dead; it starves because the menu's first frame
-        // legitimately hasn't happened yet.
+        // v0.8.1 — THE PRESENTATION HEARTBEAT. The v0.8.0 field session
+        // (2026-11-30 11:51, argv "-condebug -novid -nobackgroundlevel")
+        // finally isolated the real presentation rule on this device:
+        //   - engine boots fine, menu interactive (rollover sounds at
+        //     [14.5]-[31.4 s], New Game dialog opens) — vgui LOGIC alive
+        //   - but ZERO frames reached the screen (watchdog: 644 collapsed
+        //     NO_BUFFER_AVAILABLE lines; user: black screen, "somehow
+        //     clickable" menu)
+        // Cross-checking every session that ever PRESENTED frames:
+        //   - v0.7.9 09:11 (console overlay ON): menu visible BEHIND the
+        //     console — the console panel invalidates the vgui surface every
+        //     frame (blinking cursor) and the whole surface repaints
+        //   - 12:56 session (background map ON): live 3D scene repaints
+        //     every frame — healthy 7.6 s map load, frames presented
+        // The rule: the vgui surface only reaches the screen when SOMETHING
+        // forces a repaint each frame. Without -console and without a
+        // background map, HL2's main menu is a static panel that never
+        // invalidates — v0.8.0 was the first build with NEITHER heartbeat,
+        // and it ran the menu headless.
         //
-        // The engine has a first-class switch for exactly this (cl_main.cpp,
-        // CL_ShouldLoadBackgroundLevel): -nobackgroundlevel skips the
-        // background map entirely, and GameUI paints the menu over the
-        // static console background image within seconds. Verified present
-        // in the shipped libengine.so strings. Users can opt back into the
-        // cinematic background by removing the flag in Settings.
-        boolean skipBackground = hsg.getBoolean("background_level", true);
+        // So: keep the background map (the engine's own heartbeat — how HL2
+        // is meant to show the menu). v0.7.9's fear of a ~25 s silent load
+        // was overstated: the warm-cache session loaded it in 7.6 s, and
+        // the earlier "never appears in 60 s" sessions were killed by OUR
+        // own restart timer before the menu could show. We now never
+        // auto-restart (observer watchdog since v0.7.6 + one-run-per-process
+        // reaper in v0.8.0), so a longer silent load is safe — and the
+        // first-load dialog explains it. -console stays OFF (v0.8.0).
+        boolean skipBackground = hsg.getBoolean("background_level", false);
         if (skipBackground && !extraArgs.contains("-nobackgroundlevel"))
             extraArgs = extraArgs + " -nobackgroundlevel";
         String argv = extraArgs;

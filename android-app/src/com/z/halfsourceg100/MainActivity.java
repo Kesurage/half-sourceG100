@@ -438,9 +438,11 @@ public class MainActivity extends Activity implements ModAdapter.State {
             new AlertDialog.Builder(this)
                     .setTitle("First load takes a while")
                     .setMessage("The screen will go BLACK for a while after you launch the game. "
-                            + "That is normal: the engine loads modules, shaders and fonts with "
-                            + "no visual feedback.\n\n"
-                            + "Do NOT swipe the app away — the menu will appear in under 15 seconds.\n\n"
+                            + "That is normal: the engine loads modules, shaders, fonts and the "
+                            + "menu background scene with no visual feedback.\n\n"
+                            + "Do NOT swipe the app away — the menu WILL appear. The first launch "
+                            + "is the slowest (up to a minute); later launches are much faster "
+                            + "because the content cache stays warm.\n\n"
                             + "When you quit the game, the launcher restarts automatically "
                             + "(about 1 second) — that is normal: it guarantees every game "
                             + "start is a clean one.")

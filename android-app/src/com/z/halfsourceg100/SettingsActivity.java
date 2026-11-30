@@ -48,13 +48,16 @@ public class SettingsActivity extends Activity {
         engineEnv = findViewById(R.id.engine_env);
         engineEnv.setText(prefs.getString("engine_env", "LIBGL_USEVBO=0"));
 
-        // v0.7.9: fast-menu toggle — adds -nobackgroundlevel to the engine
-        // command line (the engine's own switch, cl_main.cpp). ON = the menu
-        // paints over a static image within seconds; OFF = the classic
-        // cinematic background map (background01.bsp), which costs ~25 s of
-        // silent black screen per launch on this device's storage.
+        // v0.8.1: fast-menu toggle — adds -nobackgroundlevel to the engine
+        // command line (the engine's own switch, cl_main.cpp). v0.8.0 field
+        // evidence: with NO background map AND no console overlay the vgui
+        // surface never repaints (nothing invalidates it every frame) and
+        // the menu runs headless — black screen, clicks still register. The
+        // background map IS the presentation heartbeat, so default OFF now
+        // ("fast menu" unchecked). Only check it if you prefer a shorter
+        // silent load and accept a possibly-black menu.
         fastMenu = findViewById(R.id.fast_menu);
-        fastMenu.setChecked(prefs.getBoolean("background_level", true));
+        fastMenu.setChecked(prefs.getBoolean("background_level", false));
 
         Button save = findViewById(R.id.save);
         save.setOnClickListener(v -> {

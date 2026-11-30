@@ -63,26 +63,23 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES=$(cat <<'NOTES_EOF'
-          Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over v0.6.x-v0.7.x — same signature, your content in /sdcard/srceng is untouched).
+          Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over previous versions — same signature, your content in /sdcard/srceng is untouched).
 
-          ## v0.8.0 — the screenshot that ended the hunt
+          ## v0.8.1 — the menu was ALIVE, the screen just never got a frame
 
-          Your screenshot this morning showed exactly what you have been seeing this whole time, and it was the last piece: **the developer console overlay** — the translucent panel of red "Failed to load sound" text — sitting ON TOP of the main menu. The menu was there, alive, and you were tapping its buttons (the logs record the button sounds). What covered it was the `-console` flag MY OWN launcher has passed since v0.5.0: it tells the engine "open the developer console at startup", and this build opens it over the menu. Every "still not working" was you looking at a debug panel I accidentally turned on. I'm sorry — that one is on me.
+          Your v0.8.0 logs are unambiguous: the engine booted perfectly, the menu was fully interactive (your clicks produced button sounds from second 14 to second 31, and the New Game dialog actually OPENED) — but **zero frames were ever sent to the screen**. You were playing the whole menu blind.
 
-          Your logs also exposed the second real bug: **starting the game a second time without restarting the app always crashes** ~3 seconds in (the "second launch" crash). The engine cannot re-initialize its graphics state twice in one app process — first launch always works, relaunch always dies.
+          Why: v0.8.0 removed the console overlay (which, while ugly, forced the menu surface to repaint every frame — your screenshot showed the menu was visible behind it). The HL2 main menu over a static background never repaints itself, so with nothing forcing a repaint the screen stayed black. v0.8.0 was the first build with neither the console nor the menu background scene — two "heartbeats" off at once.
 
-          What changed in v0.8.0:
+          v0.8.1 turns the engine's own heartbeat back on: the classic menu background scene (the cityscape that slowly pans behind the HL2 menu) renders continuously and forces the menu to repaint every frame — exactly how the game is meant to look.
 
-          1. **The console overlay is gone.** The engine no longer receives -console. It is also stripped from your saved settings (they would have resurrected it). The red sound-error text was the overlay listing harmless missing PC menu sounds — the game itself is fine without them.
-          2. **One game session per app process.** When you quit the game, the launcher restarts automatically (about 1 second, the first-load dialog explains it). Every game start is now a clean first start — the second-launch crash cannot happen anymore.
+          What to expect:
 
-          ## How to test
+          1. **First launch: black screen can last up to a minute.** That is the background scene loading. Do NOT swipe the app away — this is the same first-load wait as always, now with a guaranteed visible menu at the end. Later launches are much faster (your logs show the warm cache loads it in ~8 seconds).
+          2. When the menu appears you should see the HL2 cityscape behind the menu buttons — not a black void.
+          3. Console overlay stays gone (no red error text panel); the auto-restart after quitting the game stays (it fixes the second-launch crash).
 
-          1. Install over your build and launch the game.
-          2. You should now see THE MENU itself (no console panel, no red text): background image + menu buttons, in under 15 seconds.
-          3. Start a game or quit to the launcher — either way, relaunch works every time now.
-
-          If the menu still does not appear within 90 seconds, or the app crashes on FIRST launch (not relaunch), send the diagnostics bundle — those would be genuinely new signatures.
+          If after 90 seconds the menu still hasn't appeared, send the diagnostics bundle.
           NOTES_EOF
           )
           gh release create "$GITHUB_REF_NAME" dist/*.apk \
