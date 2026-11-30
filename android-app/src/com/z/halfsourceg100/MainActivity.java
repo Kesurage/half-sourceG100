@@ -432,6 +432,10 @@ public class MainActivity extends Activity implements ModAdapter.State {
         // shaders, fonts, menu scheme). Nothing is frozen; the menu simply
         // has not painted yet. Say so once, BEFORE the screen goes black,
         // so the engine gets the time it needs.
+        // v0.9.0: text updated for the hardened engine. The crash that made
+        // every map load die (stock engine's unchecked VPK directory walk —
+        // FORTIFY abort, proven in the field tombstones) is fixed in our
+        // engine build, so "loading a map" is now expected to complete.
         SharedPreferences hsg = getSharedPreferences("hsg100", MODE_PRIVATE);
         if (!hsg.getBoolean("warned_first_load", false)) {
             final String tc = activeTc, lin = lineage;
@@ -445,7 +449,9 @@ public class MainActivity extends Activity implements ModAdapter.State {
                             + "engine console — it looks like errors, but the lines are "
                             + "harmless (missing menu sounds). The menu is fully live UNDER "
                             + "and AROUND the panel: tap your game directly.\n\n"
-                            + "3. The panel disappears on its own once a map starts loading.\n\n"
+                            + "3. The panel disappears on its own once a map starts loading. "
+                            + "Map loads (New Game) can take 30-60 s of black screen on this "
+                            + "device — that is normal, not a crash.\n\n"
                             + "4. When you quit the game, the launcher restarts automatically "
                             + "(about 1 second) — that is normal: it guarantees every game "
                             + "start is a clean one.")

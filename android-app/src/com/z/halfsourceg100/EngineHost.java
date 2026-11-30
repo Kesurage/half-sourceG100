@@ -50,8 +50,16 @@ public final class EngineHost {
     private static final String TAG = "half-sourceG100";
     private static final String PREFS = "mod"; // engine-side SharedPreferences
 
-    /** Engine build identifier, shown in diagnostics. */
-    public static final String ENGINE_ID = "srceng v1.17.0025 (aarch64/togles)";
+    /** Engine build identifier, shown in diagnostics.
+     * v0.9.0: OUR hardened build of the open-source tree (AruMoon/source-engine
+     * @ 87150cc0 + engine-patches 0001-0003), replacing the stock v1.17.0025
+     * pinned binaries. The stock binaries' VPK directory walk ran sprintf
+     * with NO bounds checking ("FORTIFY: vsprintf: prevented 77844-byte write
+     * into 260-byte buffer" -> abort, proven in the 2026-11-27/30 field
+     * tombstones) — the crash behind every map-load death. Patch 0001 makes
+     * the walk bounds-checked; 0002/0003 add the Android surface/present
+     * self-heal and menu-cvar/write-path fixes. */
+    public static final String ENGINE_ID = "srceng v0.9.0-hsg100 (aarch64/togles, hardened build)";
 
     private EngineHost() {}
 

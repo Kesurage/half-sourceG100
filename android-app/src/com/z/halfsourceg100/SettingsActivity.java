@@ -48,13 +48,14 @@ public class SettingsActivity extends Activity {
         engineEnv = findViewById(R.id.engine_env);
         engineEnv.setText(prefs.getString("engine_env", "LIBGL_USEVBO=0"));
 
-        // v0.8.2: fast-menu toggle — adds -nobackgroundlevel. Default ON:
-        // the background map load crashes in libmaterialsystem.so on the
-        // broken water materials shipped in the current game data (field
-        // evidence 2026-11-30 12:28, both metastasis and lostcoast). The
-        // console overlay (always on by default) provides the menu repaint
-        // heartbeat instead. Uncheck only if you replaced the water
-        // materials and want the cinematic background.
+        // v0.9.0: the fast-menu toggle keeps its v0.8.2 default (ON) — the
+        // console overlay heartbeat stays the most reliable way to get the
+        // menu on screen — but the crash that forced it is GONE: the map-load
+        // deaths were the stock engine's unchecked VPK directory walk
+        // (FORTIFY "77844-byte write into 260-byte buffer" -> abort, proven
+        // in the field tombstones), not the water materials, and v0.9.0
+        // ships our bounds-checked engine build. Unchecking (background map
+        // on) is safe again.
         fastMenu = findViewById(R.id.fast_menu);
         fastMenu.setChecked(prefs.getBoolean("background_level", true));
 

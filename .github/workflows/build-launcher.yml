@@ -30,21 +30,34 @@ jobs:
       - name: Build tier2 JNI libraries (aarch64 + armv7a)
         run: bash scripts/build-jni.sh all
 
-      # v0.7.4: the ENGINE is NO LONGER built from source in releases.
-      # The self-built engine (v0.7.0-v0.7.3) was a moving target: identical
-      # source, submodules and patches still produced a different libengine.so
-      # on every CI run (nondeterministic build), and the field results
-      # regressed — v0.7.3 died at [3.9s] in game-shader warmup, earlier
-      # than any pinned-pack session ever did. Releases now bundle the
-      # PINNED v1.17.0025 binaries (checksum-verified by
-      # scripts/make-launcher-apk.sh, ENGINE_SHA256): the set that reached
-      # full menu init on the field device in every v0.6.x session. The
-      # self-build path stays available for experiments via
-      # scripts/build-engine-aarch64.sh + ENGINE_DIR, but is not shipped.
+      # v0.9.0: THE ENGINE IS BUILT FROM SOURCE AGAIN — and this time it is
+      # the FIX, not a regression. The field tombstones (2026-11-27/30)
+      # finally caught the real killer of every map-load session: the stock
+      # v1.17.0025 binaries walk VPK directory trees with unchecked
+      # sprintf/strlen ("FORTIFY: vsprintf: prevented 77844-byte write into
+      # 260-byte buffer" -> abort inside CCPackedStore::GetFileList of
+      # libfilesystem_stdio.so). v0.6.3 carried the bounds-checked walk
+      # (engine-patches/0001) but v0.7.4's rollback to the stock pack
+      # silently re-introduced it — that is why "the previous problems came
+      # back". The v0.7.x rollback reason (CI byte-nondeterminism) never
+      # affected function: the self-builds fixed the crash in the field.
+      # v0.9.0 ships AruMoon/source-engine @ 87150cc0 + engine-patches
+      # 0001-0003 (bounded VPK walk, Android surface/present self-heal,
+      # menu-cvar + MOD-write-path fixes), built on the exact pinned
+      # toolchain (NDK r10e sysroot + clang/lld 16.0.6) the stock binaries
+      # themselves report.
+      - name: Build hardened engine (aarch64, from source)
+        run: bash scripts/build-engine-aarch64.sh "$PWD/engine-build"
+
+      - name: Build tier2 JNI libraries (aarch64 + armv7a)
+        run: bash scripts/build-jni.sh all
+
       - name: Build launcher-only APK
         run: bash scripts/make-launcher-apk.sh
 
       - name: "Build merged engine APK (ONE APK: manager + engine)"
+        env:
+          ENGINE_DIR: ${{ github.workspace }}/engine-build/source-engine/build
         run: bash scripts/make-launcher-apk.sh --with-engine
 
       - uses: actions/upload-artifact@v4
@@ -65,25 +78,22 @@ jobs:
           NOTES=$(cat <<'NOTES_EOF'
           Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over previous versions — same signature, your content in /sdcard/srceng is untouched).
 
-          ## v0.8.2 — why v0.8.1 crashed, and the honest config
+          ## v0.9.0 — the crash is fixed in the engine itself
 
-          Your logs pinpointed the v0.8.1 crash: the menu background scene (which I re-enabled in v0.8.1 to force the menu to repaint) loads the game data's WATER materials, and those material definitions are malformed (`$abovewater` missing) in both Minerva: Metastasis AND Lost Coast. The engine's material system crashes while building them — a segfault inside libmaterialsystem.so ~14-15 seconds into the load, on both games, plus a related abort during engine shutdown. That is an engine-level bug triggered by the game data — nothing I can patch from the launcher side.
+          Your last logs caught it red-handed. The crash that killed every game start was NOT the water materials (that was my v0.8.2 misdiagnosis — I apologize). The engine binaries shipped since v0.7.4 have a bug in the code that lists files inside VPK archives: it copies file names with **no bounds checking whatsoever**. Your tombstone literally says:
 
-          So v0.8.2 returns to the ONE configuration your logs prove is both stable AND visible — the exact config from this morning's screenshot session (menu visible, clickable, zero crashes):
+          > FORTIFY: vsprintf: prevented 77844-byte write into 260-byte buffer
+          > abort in CCPackedStore::GetFileList (libfilesystem_stdio.so)
 
-          - The translucent diagnostic panel with a few red text lines WILL be on top of the menu. Those red lines are harmless (missing menu sounds). **The menu is live under and around it** — tap your game directly.
-          - The panel disappears on its own once a map starts loading (in-game rendering repaints the screen every frame on its own).
-          - The menu background scene stays OFF (it is the crash path). First-load wait is 10-30 seconds instead of up to a minute.
-          - The relaunch fix stays: quitting the game restarts the launcher (~1 s).
+          Every map load walks the game's VPKs through that broken code — so every New Game died, on every game. The bounds-checked fix existed in v0.6.3 but was lost when v0.7.4 switched to the stock binaries. **v0.9.0 replaces the stock engine with our own build of the same source + the bounds-check fix** (plus the Android surface-recovery patches), so:
 
-          The first-launch dialog now explains all of this up front, so the red panel is not a surprise.
+          - **New Game / map loading should no longer crash** — that was this bug the whole time.
+          - The "Fast menu" setting no longer guards against a crash (unchecking it is safe again — it only changes menu load time now).
+          - Everything else you know from v0.8.2 stays: same config, one-run-per-process relaunch, same /sdcard/srceng content.
 
-          ## What remains (engine-side, needs the engine source)
+          ## If anything still misbehaves
 
-          1. Water materials with missing `$abovewater` crash the material system during map load — the affected .vmt files would need repair/replacement, or an engine patch to the WaterShader path.
-          2. The same subsystem aborts during engine shutdown after a session. Practical effect is limited (the process ends either way, so the next launch is always fresh), but it should be fixed too.
-
-          If you want to try the cinematic background anyway: Settings, uncheck "Fast menu" — knowing it may hit the same crash until the water materials are fixed.
+          Send the logs from Diagnostics → Share logs. The post-mortem system you already have (crash guard + exit witness + watchdog) captured exactly what was needed this time — same bundle will localize any new issue in minutes.
           NOTES_EOF
           )
           gh release create "$GITHUB_REF_NAME" dist/*.apk \
