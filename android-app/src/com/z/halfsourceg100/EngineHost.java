@@ -168,16 +168,30 @@ public final class EngineHost {
         // live under/around it and the console hides itself once a map
         // starts), background map OFF (skips the crashing water path), and
         // the v0.8.0 one-run-per-process reaper for clean relaunches.
+        // v0.9.1 — THE REAL MENU, NOW THAT THE ENGINE IS FIXED.
+        // The -console overlay (v0.7.9-v0.9.0) was a workaround for two
+        // problems that no longer exist: (1) the map-load crash that made
+        // the background map dangerous is fixed by the hardened engine
+        // (bounds-checked VPK walk, see FIELD-DIAGNOSIS-v0.9.0.md); (2) the
+        // "static menu never repaints" rule (v0.8.1) is covered by the
+        // background map, which repaints every frame. With the console on,
+        // the diagnostic panel sits on top of the menu and the red
+        // missing-sound lines look like errors — the single biggest "it's
+        // broken" signal in user reports. Default is now: no console, no
+        // nobackgroundlevel — the menu HL2 was meant to show, with the
+        // background scene as the presentation heartbeat.
         String extraArgs = hsg.getString("extra_args", "").trim();
-        if (extraArgs.isEmpty()) extraArgs = "-console -condebug";
+        if (extraArgs.isEmpty()) extraArgs = "-condebug";
 
         // -condebug: engine writes console.log — the single most valuable file
         // when a run dies. -novid: skip the Bink intro (old hang point, and the
         // new engine still pays startup time for it).
-        // -console: presentation heartbeat + diagnostic panel (see above).
         if (!extraArgs.contains("-condebug")) extraArgs = extraArgs + " -condebug";
         if (!extraArgs.contains("-novid")) extraArgs = extraArgs + " -novid";
-        if (!extraArgs.contains("-console")) extraArgs = extraArgs + " -console";
+        // strip a user-kept -console ONLY when the background map is allowed
+        // (the console stays available as an explicit Settings override when
+        // fast-menu is on: one heartbeat or the other, never neither)
+        boolean skipBackground = hsg.getBoolean("background_level", false);
 
         // v0.8.1 — THE PRESENTATION HEARTBEAT. The v0.8.0 field session
         // (2026-11-30 11:51, argv "-condebug -novid -nobackgroundlevel")
@@ -199,14 +213,27 @@ public final class EngineHost {
         // invalidates — v0.8.0 was the first build with NEITHER heartbeat,
         // and it ran the menu headless.
         //
-        // Background map OFF by default (skipBackground=true): the load
-        // crashes in libmaterialsystem.so on the broken water materials
-        // (see the v0.8.2 block above). "Fast menu" ON in Settings restores
-        // the cinematic background for users whose game data has intact
-        // water defs — at the risk of the same crash.
-        boolean skipBackground = hsg.getBoolean("background_level", true);
-        if (skipBackground && !extraArgs.contains("-nobackgroundlevel"))
-            extraArgs = extraArgs + " -nobackgroundlevel";
+        // v0.9.1: background map ON by default (skipBackground=false) — with
+        // the hardened engine the load is safe, and the background scene is
+        // the menu's presentation heartbeat. "Fast menu" in Settings still
+        // skips it for the fastest possible menu; that setting ALSO keeps
+        // the console overlay allowed, so there is always at least one
+        // repaint source (never the headless v0.8.0 combination).
+        if (skipBackground) {
+            if (!extraArgs.contains("-nobackgroundlevel"))
+                extraArgs = extraArgs + " -nobackgroundlevel";
+            // fast menu: no background map, so the console overlay becomes
+            // the heartbeat again — add it if the user did not set anything
+            if (!extraArgs.contains("-console"))
+                extraArgs = extraArgs + " -console";
+        } else if (extraArgs.contains("-console")) {
+            // cinematic menu: strip -console unless the user put it in
+            // Settings explicitly (extra_args) — the diagnostic panel on
+            // top of the background scene reads as "broken".
+            String prefs = hsg.getString("extra_args", "");
+            if (!prefs.contains("-console"))
+                extraArgs = extraArgs.replace("-console", "").replace("  ", " ").trim();
+        }
         String argv = extraArgs;
 
         // The new engine takes env vars through the "env" pref (KEY=VALUE).
@@ -248,6 +275,18 @@ public final class EngineHost {
             Log.i(TAG, "engine fonts extracted: " + fontsOk);
         } catch (Throwable t) {
             Log.w(TAG, "font extraction failed: " + t);
+        }
+
+        // v0.9.1: menu UI sounds — the game-data copies in the field have no
+        // sound/UI/ at all ("Failed to load sound UI/buttonrollover.wav" x48
+        // in the 2026-11-30 15:25 session). Ship clean substitutes as loose
+        // files in the game dir (they outrank every VPK). Idempotent, and
+        // never overwrites a sound the game data actually has.
+        try {
+            int n = UiSoundFirstAid.install(act, gameDir);
+            if (n > 0) Log.i(TAG, "ui-sound first-aid installed " + n + " file(s)");
+        } catch (Throwable t) {
+            Log.w(TAG, "ui-sound first-aid failed: " + t);
         }
 
         Log.i(TAG, "engine launch: game=" + gameDir + " argv=" + argv + " vpk=" + vpkPath);

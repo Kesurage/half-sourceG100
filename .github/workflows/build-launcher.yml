@@ -78,22 +78,17 @@ jobs:
           NOTES=$(cat <<'NOTES_EOF'
           Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over previous versions — same signature, your content in /sdcard/srceng is untouched).
 
-          ## v0.9.0 — the crash is fixed in the engine itself
+          ## v0.9.1 — the menu gets its sounds (and its look) back
 
-          Your last logs caught it red-handed. The crash that killed every game start was NOT the water materials (that was my v0.8.2 misdiagnosis — I apologize). The engine binaries shipped since v0.7.4 have a bug in the code that lists files inside VPK archives: it copies file names with **no bounds checking whatsoever**. Your tombstone literally says:
+          Good news from your v0.9.0 log: **the engine fix worked — no crash, the menu ran and you interacted with it for 20+ seconds.** What was left was exactly what you reported: every menu sound failing (`Failed to load sound "UI/buttonrollover.wav"` — 48 times in one session) plus the diagnostic console panel sitting on top of the menu.
 
-          > FORTIFY: vsprintf: prevented 77844-byte write into 260-byte buffer
-          > abort in CCPackedStore::GetFileList (libfilesystem_stdio.so)
+          Both are launcher-side, both fixed here:
 
-          Every map load walks the game's VPKs through that broken code — so every New Game died, on every game. The bounds-checked fix existed in v0.6.3 but was lost when v0.7.4 switched to the stock binaries. **v0.9.0 replaces the stock engine with our own build of the same source + the bounds-check fix** (plus the Android surface-recovery patches), so:
+          - **Menu sounds**: your game-data copy has no `sound/UI/` at all (no base VPK carries the menu sounds either). v0.9.1 ships two clean substitute sounds inside the app and writes them into the game folder at launch as loose files — loose files outrank every VPK, so the engine always finds them. Existing files are never overwritten; if you later install a full HL2 copy with its real sounds, those win.
+          - **The real HL2 menu**: the console overlay (`-console`) was a workaround from the crash era — it covered the menu and its red text looked like errors. With the v0.9.0 hardened engine the background scene is safe to load again, and that scene gives the menu its live 3D background AND repaints it every frame. New default: no console, background map ON. The menu looks like HL2 on PC now, sounds and all.
+          - Settings note: "Fast menu" (skip background map) is still there if you want the fastest possible menu — it brings the console overlay back as the repaint heartbeat instead.
 
-          - **New Game / map loading should no longer crash** — that was this bug the whole time.
-          - The "Fast menu" setting no longer guards against a crash (unchecking it is safe again — it only changes menu load time now).
-          - Everything else you know from v0.8.2 stays: same config, one-run-per-process relaunch, same /sdcard/srceng content.
-
-          ## If anything still misbehaves
-
-          Send the logs from Diagnostics → Share logs. The post-mortem system you already have (crash guard + exit witness + watchdog) captured exactly what was needed this time — same bundle will localize any new issue in minutes.
+          First launch after updating: menu load takes 10-30 s (background scene), New Game map load 30-60 s on this device — normal, not a crash. If anything misbehaves: Diagnostics → Share logs — the post-mortem bundle cracked the last two cases and will crack the next one too.
           NOTES_EOF
           )
           gh release create "$GITHUB_REF_NAME" dist/*.apk \

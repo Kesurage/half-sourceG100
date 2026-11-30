@@ -43,21 +43,20 @@ public class SettingsActivity extends Activity {
                         ? "none — vanilla Half-Life 2" : activeTc + "  (-game " + activeTc + ")");
 
         extraArgs = findViewById(R.id.extra_args);
-        extraArgs.setText(prefs.getString("extra_args", "-console -condebug"));
+        extraArgs.setText(prefs.getString("extra_args", "-condebug"));
 
         engineEnv = findViewById(R.id.engine_env);
         engineEnv.setText(prefs.getString("engine_env", "LIBGL_USEVBO=0"));
 
-        // v0.9.0: the fast-menu toggle keeps its v0.8.2 default (ON) — the
-        // console overlay heartbeat stays the most reliable way to get the
-        // menu on screen — but the crash that forced it is GONE: the map-load
-        // deaths were the stock engine's unchecked VPK directory walk
-        // (FORTIFY "77844-byte write into 260-byte buffer" -> abort, proven
-        // in the field tombstones), not the water materials, and v0.9.0
-        // ships our bounds-checked engine build. Unchecking (background map
-        // on) is safe again.
+        // v0.9.1: fast-menu toggle now defaults OFF (background map ON) —
+        // the cinematic HL2 menu is back. With the v0.9.0 hardened engine
+        // the background-map load is safe (the old crash was the unchecked
+        // VPK walk, not the map), and the background scene provides the
+        // per-frame repaint the menu needs. Checking the box gives the
+        // fastest possible menu (-nobackgroundlevel) and brings the console
+        // overlay back as the repaint heartbeat instead.
         fastMenu = findViewById(R.id.fast_menu);
-        fastMenu.setChecked(prefs.getBoolean("background_level", true));
+        fastMenu.setChecked(prefs.getBoolean("background_level", false));
 
         Button save = findViewById(R.id.save);
         save.setOnClickListener(v -> {
