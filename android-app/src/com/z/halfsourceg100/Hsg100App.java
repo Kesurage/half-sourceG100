@@ -2,6 +2,7 @@ package com.z.halfsourceg100;
 
 import android.app.Application;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Build;
 import android.util.Log;
 
@@ -42,6 +43,33 @@ public class Hsg100App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+
+        // v0.9.1 one-time prefs migration. The v0.8.2-v0.9.0 launcher wrote
+        // its defaults into SharedPreferences ("extra_args" = "-console
+        // -condebug", "background_level" = true). A fresh v0.9.1 install
+        // defaults to the cinematic menu (no -console, background map on) —
+        // but an UPGRADE would silently keep the old persisted values and
+        // look like "nothing changed". Flip stored defaults to the new ones
+        // exactly once (marker pref); anything the user actually edited in
+        // Settings is preserved (only the exact old default strings move,
+        // and -console is preserved only if background_level stays true).
+        SharedPreferences p = getSharedPreferences("hsg100", MODE_PRIVATE);
+        if (!p.getBoolean("migrated_v091_menu", false)) {
+            boolean oldBg = p.getBoolean("background_level", true);
+            if (oldBg) {
+                // stored value was the old default (fast menu) — take the
+                // new default (cinematic menu); leave false alone (that was
+                // already an explicit user choice)
+                p.edit().putBoolean("background_level", false).apply();
+            }
+            String args = p.getString("extra_args", "");
+            if (args.trim().equals("-console -condebug")
+                    || args.trim().equals("-condebug")) {
+                p.edit().putString("extra_args", "-condebug").apply();
+            }
+            p.edit().putBoolean("migrated_v091_menu", true).apply();
+            Log.i(TAG, "v0.9.1 menu migration applied (fast-menu default off, console overlay off)");
+        }
 
         // v0.7.6 "witness": read the OS's own record of how the previous
         // process died (ApplicationExitInfo: native tombstone backtrace,
