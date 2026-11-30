@@ -440,9 +440,10 @@ public class MainActivity extends Activity implements ModAdapter.State {
                     .setMessage("The screen will go BLACK for a while after you launch the game. "
                             + "That is normal: the engine loads modules, shaders and fonts with "
                             + "no visual feedback.\n\n"
-                            + "Do NOT swipe the app away — the menu will appear. "
-                            + "With the fast menu (v0.7.9) it is usually under 15 seconds; "
-                            + "the very first launch of a game is the slowest.")
+                            + "Do NOT swipe the app away — the menu will appear in under 15 seconds.\n\n"
+                            + "When you quit the game, the launcher restarts automatically "
+                            + "(about 1 second) — that is normal: it guarantees every game "
+                            + "start is a clean one.")
                     .setPositiveButton("Got it", (d, w) -> {
                         hsg.edit().putBoolean("warned_first_load", true).apply();
                         EngineHost.launch(MainActivity.this, tc, lin);

@@ -43,7 +43,7 @@ public class SettingsActivity extends Activity {
                         ? "none — vanilla Half-Life 2" : activeTc + "  (-game " + activeTc + ")");
 
         extraArgs = findViewById(R.id.extra_args);
-        extraArgs.setText(prefs.getString("extra_args", "-console"));
+        extraArgs.setText(prefs.getString("extra_args", "-condebug"));
 
         engineEnv = findViewById(R.id.engine_env);
         engineEnv.setText(prefs.getString("engine_env", "LIBGL_USEVBO=0"));

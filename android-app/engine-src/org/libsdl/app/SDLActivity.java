@@ -574,6 +574,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
            return;
         }
 
+        boolean engineRanAndReturned = false;
         if (SDLActivity.mSDLThread != null) {
 
             // Send Quit event to "SDLThread" thread
@@ -582,6 +583,7 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
             // Wait for "SDLThread" thread to end
             try {
                 SDLActivity.mSDLThread.join();
+                engineRanAndReturned = true;
             } catch(Exception e) {
                 Log.v(TAG, "Problem stopping SDLThread: " + e);
             }
@@ -590,6 +592,40 @@ public class SDLActivity extends Activity implements View.OnSystemUiVisibilityCh
         SDLActivity.nativeQuit();
 
         super.onDestroy();
+
+        // v0.8.0 (half-sourceG100): one engine run per process. Field data
+        // (2026-11-29 22:44, 2026-11-30 09:09 and 09:11): starting the
+        // engine a SECOND time in the same app process reliably SIGSEGVs
+        // about 3 seconds in, at GL context creation — "SDL video target is
+        // 'Android'" is the last logged line, every time. The engine's .so
+        // set keeps one-time global state (EGL display, materialsystem
+        // statics) that does not survive a re-init in-process. So after a
+        // COMPLETED engine session (thread joined = the engine main()
+        // returned = the user quit through the menu), restart the whole app
+        // process: relaunch our MainActivity with a clean task, then exit.
+        // The launcher reappears in ~1 s and every engine start is a
+        // first-in-process start. A swipe-away or system kill walks this
+        // path WITHOUT the join — engineRanAndReturned stays false and the
+        // app stays dead, as the user intended.
+        if (engineRanAndReturned) {
+            try {
+                android.content.Intent restart = new android.content.Intent(this,
+                        com.z.halfsourceg100.MainActivity.class);
+                restart.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                        | android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK);
+                startActivity(restart);
+            } catch (Throwable t) {
+                Log.v(TAG, "launcher restart failed: " + t);
+            }
+            final Thread killer = new Thread(() -> {
+                // small grace so the restart intent is dispatched before the kill
+                try { Thread.sleep(250); } catch (InterruptedException ignored) {}
+                android.os.Process.killProcess(android.os.Process.myPid());
+                System.exit(0);
+            }, "hsg100-process-reaper");
+            killer.setDaemon(true);
+            killer.start();
+        }
     }
 
     @Override

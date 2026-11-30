@@ -55,7 +55,7 @@
             android:layout_height="wrap_content"
             android:textSize="12sp"
             android:singleLine="true"
-            android:hint="-console" />
+            android:hint="-condebug" />
 
         <TextView
             android:layout_width="match_parent"

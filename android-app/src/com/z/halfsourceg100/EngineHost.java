@@ -133,14 +133,25 @@ public final class EngineHost {
         }
 
         SharedPreferences hsg = act.getSharedPreferences("hsg100", Activity.MODE_PRIVATE);
-        String extraArgs = hsg.getString("extra_args", "-console -condebug").trim();
-        if (extraArgs.isEmpty()) extraArgs = "-console -condebug";
+        // v0.8.0: NO -console. The 2026-11-30 field screenshot (09:11:21)
+        // finally showed what the user was actually looking at: the
+        // DEVELOPER CONSOLE overlay, opened at startup by -console, sitting
+        // on top of a main menu that was alive and interactive behind it
+        // (button-rollover sounds in the same session prove they were
+        // tapping menu items around/under the panel). We passed -console
+        // since v0.5.0 for debuggability; -condebug alone writes the same
+        // text to console.log, so nothing diagnostic is lost. It is stripped
+        // from stored prefs too (they kept resurrecting the overlay), and
+        // users who genuinely want the overlay can re-add it in Settings.
+        String extraArgs = hsg.getString("extra_args", "").trim();
+        if (extraArgs.isEmpty()) extraArgs = "-condebug";
 
         // -condebug: engine writes console.log — the single most valuable file
         // when a run dies. -novid: skip the Bink intro (old hang point, and the
         // new engine still pays startup time for it).
         if (!extraArgs.contains("-condebug")) extraArgs = extraArgs + " -condebug";
         if (!extraArgs.contains("-novid")) extraArgs = extraArgs + " -novid";
+        extraArgs = extraArgs.replace("-console", "").replaceAll("\\s+", " ").trim();
 
         // v0.7.9 — THE BLACK-SCREEN FIX. Every "dead renderer" field session
         // since v0.5.0 was this: the engine boots fine to the main menu

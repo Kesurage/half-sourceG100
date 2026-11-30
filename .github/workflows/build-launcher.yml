@@ -63,27 +63,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES=$(cat <<'NOTES_EOF'
-          Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over v0.6.x/v0.7.x — same signature, your content in /sdcard/srceng is untouched).
+          Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over v0.6.x-v0.7.x — same signature, your content in /sdcard/srceng is untouched).
 
-          ## v0.7.9 — the black screen was never broken
+          ## v0.8.0 — the screenshot that ended the hunt
 
-          Your 22:44 logs closed the case, and you were closer to right than my last three releases: the problem was the menu — not that it failed, but that it takes a silent 25+ seconds to appear, and every session (including every one I called a "dead renderer") was killed inside that window.
+          Your screenshot this morning showed exactly what you have been seeing this whole time, and it was the last piece: **the developer console overlay** — the translucent panel of red "Failed to load sound" text — sitting ON TOP of the main menu. The menu was there, alive, and you were tapping its buttons (the logs record the button sounds). What covered it was the `-console` flag MY OWN launcher has passed since v0.5.0: it tells the engine "open the developer console at startup", and this build opens it over the menu. Every "still not working" was you looking at a debug panel I accidentally turned on. I'm sorry — that one is on me.
 
-          The proof, from your own healthy session: boot finished at [9.2 s] (the fog-cvar block), then 25 SECONDS of total silence while the engine loads the menu's background map (background01.bsp — a full BSP), first menu paint at [34.5 s], and you were tapping menu buttons at [60 s]. The engine was never dead. The dead sessions were identical — just killed 15-20 s in, before the menu ever painted.
+          Your logs also exposed the second real bug: **starting the game a second time without restarting the app always crashes** ~3 seconds in (the "second launch" crash). The engine cannot re-initialize its graphics state twice in one app process — first launch always works, relaunch always dies.
 
-          What changed:
+          What changed in v0.8.0:
 
-          1. **Fast menu (on by default):** the launch now passes -nobackgroundlevel — the engine's OWN switch for exactly this (cl_main.cpp) — so the menu paints over the static background image in seconds instead of after a 25 s map load. Settings -> "Fast menu" if you ever want the cinematic background back.
-          2. **A one-time warning** before the first launch: the screen WILL go black for a while (first launch of a game: 30-60 s) — that is normal loading, do not swipe the app away.
+          1. **The console overlay is gone.** The engine no longer receives -console. It is also stripped from your saved settings (they would have resurrected it). The red sound-error text was the overlay listing harmless missing PC menu sounds — the game itself is fine without them.
+          2. **One game session per app process.** When you quit the game, the launcher restarts automatically (about 1 second, the first-load dialog explains it). Every game start is now a clean first start — the second-launch crash cannot happen anymore.
 
           ## How to test
 
-          1. Install over your existing build.
-          2. Launch Half-Life 2. First launch still pays the one-time caches (30-60 s black — the dialog will tell you). The menu should then appear.
-          3. Quit to menu and relaunch: the menu should now appear in well under 15 seconds.
-          4. If the menu is STILL not there after 90+ seconds of black: Diagnostics -> Share all logs. THAT would be a genuinely new signature (see the 22:44:37 crash note below).
+          1. Install over your build and launch the game.
+          2. You should now see THE MENU itself (no console panel, no red text): background image + menu buttons, in under 15 seconds.
+          3. Start a game or quit to the launcher — either way, relaunch works every time now.
 
-          Note: one of your sessions (22:44:37) crashed at GL context creation — a different, one-off defect. If the app ever crashes instantly instead of going black, send that bundle; the exit witness now captures those too.
+          If the menu still does not appear within 90 seconds, or the app crashes on FIRST launch (not relaunch), send the diagnostics bundle — those would be genuinely new signatures.
           NOTES_EOF
           )
           gh release create "$GITHUB_REF_NAME" dist/*.apk \
