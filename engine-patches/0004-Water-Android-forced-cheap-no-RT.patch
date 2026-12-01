@@ -1,0 +1,47 @@
+diff --git a/materialsystem/stdshaders/water.cpp b/materialsystem/stdshaders/water.cpp
+index f980030..812976f 100644
+--- a/materialsystem/stdshaders/water.cpp
++++ b/materialsystem/stdshaders/water.cpp
+@@ -114,6 +114,20 @@ BEGIN_VS_SHADER( Water_DX90,
+ 			params[FORCEEXPENSIVE]->SetIntValue( 0 );
+ 		}
+ 
++#ifdef __ANDROID__
++		// Android (GLES/ToGL): force the CHEAP water path. The expensive
++		// path (_rt_WaterReflection/_rt_WaterRefraction render targets plus
++		// the water_vs20/water_ps20b shader pair) is the one code path only
++		// water materials walk, and it SIGSEGVs inside the material system
++		// during map load on GLES (field-confirmed on Mali-G57: crash right
++		// after the $abovewater warnings, every water map, both HL2: Lost
++		// Coast and MINERVA, stock and self-built engine alike). Cheap water
++		// = the classic envmap water look; no render targets, no expensive
++		// shader translation.
++		params[FORCEEXPENSIVE]->SetIntValue( 0 );
++		params[FORCECHEAP]->SetIntValue( 1 );
++#endif
++
+ 		// Fallbacks for water need lightmaps usually
+ 		if ( !params[NOLOWENDLIGHTMAP]->GetIntValue() )
+ 		{
+@@ -140,6 +154,13 @@ BEGIN_VS_SHADER( Water_DX90,
+ 	{
+ 		Assert( params[WATERDEPTH]->IsDefined() );
+ 
++#ifndef __ANDROID__
++		// Android: do NOT load the reflection/refraction render-target
++		// textures. The _rt_* procedural load inside the material system is
++		// the exact field-confirmed SIGSEGV frame (libmaterialsystem.so)
++		// during water material creation; with cheap water forced above
++		// these textures are never sampled (DrawCheapWater only binds
++		// REFRACTTEXTURE when bRefraction && bBlend - both false here).
+ 		if( params[REFRACTTEXTURE]->IsDefined() )
+ 		{
+ 			LoadTexture( REFRACTTEXTURE, TEXTUREFLAGS_SRGB );
+@@ -148,6 +169,7 @@ BEGIN_VS_SHADER( Water_DX90,
+ 		{
+ 			LoadTexture( REFLECTTEXTURE, TEXTUREFLAGS_SRGB );
+ 		}
++#endif
+ 		if ( params[ENVMAP]->IsDefined() )
+ 		{
+ 			LoadCubeMap( ENVMAP, TEXTUREFLAGS_SRGB );
