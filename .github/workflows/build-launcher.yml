@@ -76,19 +76,22 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES=$(cat <<'NOTES_EOF'
-          Build of $GITHUB_REF_NAME. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over previous versions — same signature, your content in /sdcard/srceng is untouched).
+          Build of v0.9.2. **HalfSourceG100-Engine-*.apk = the full app** (mod manager + engine, ONE APK; installs over previous versions — same signature, your content in /sdcard/srceng is untouched).
 
-          ## v0.9.1 — the menu gets its sounds (and its look) back
+          ## v0.9.2 — the water crash, fixed in the engine (the bug behind the whole loop)
 
-          Good news from your v0.9.0 log: **the engine fix worked — no crash, the menu ran and you interacted with it for 20+ seconds.** What was left was exactly what you reported: every menu sound failing (`Failed to load sound "UI/buttonrollover.wav"` — 48 times in one session) plus the diagnostic console panel sitting on top of the menu.
+          You were right that we were going back and forth. Reading every release note and every field log end to end, the loop is now fully explained — it was never one bug, it was TWO engine crashes, and only the first was ever fixed:
 
-          Both are launcher-side, both fixed here:
+          1. **The VPK-walk abort** (fixed in v0.9.0): `FORTIFY: vsprintf: prevented 77844-byte write into 260-byte buffer` in `CCPackedStore::GetFileList` — killed every map spawn on the stock binaries. 14 identical dumps in your exit records. FIXED — your v0.9.0 session survived the menu.
+          2. **The water SIGSEGV** (never fixed until now): right after the `***need to set $abovewater` warnings, `libmaterialsystem.so` segfaults while creating the water materials — every water map, both Lost Coast and MINERVA, on every engine build ever shipped. Water is all over HL2, so this killed the background menu scene AND every New Game. v0.8.2 identified it and dodged it (background map OFF); v0.9.1 turned the background map back ON without fixing it — so every launch died ~12 s in: no menu, no sound, crash. That was the entire "fix the UI and it crashes / fix the crash and nothing loads" loop.
 
-          - **Menu sounds**: your game-data copy has no `sound/UI/` at all (no base VPK carries the menu sounds either). v0.9.1 ships two clean substitute sounds inside the app and writes them into the game folder at launch as loose files — loose files outrank every VPK, so the engine always finds them. Existing files are never overwritten; if you later install a full HL2 copy with its real sounds, those win.
-          - **The real HL2 menu**: the console overlay (`-console`) was a workaround from the crash era — it covered the menu and its red text looked like errors. With the v0.9.0 hardened engine the background scene is safe to load again, and that scene gives the menu its live 3D background AND repaints it every frame. New default: no console, background map ON. The menu looks like HL2 on PC now, sounds and all.
-          - Settings note: "Fast menu" (skip background map) is still there if you want the fastest possible menu — it brings the console overlay back as the repaint heartbeat instead.
+          **v0.9.2 kills the water crash in the engine itself** (engine-patches/0004): on Android the Water shader now always takes the CHEAP path — the classic reflective water you know from HL2 on low settings — and never loads the `_rt_WaterReflection`/`_rt_WaterRefraction` render targets whose creation is the exact crash frame. Water still renders; everything else is untouched (non-Android builds unchanged).
 
-          First launch after updating: menu load takes 10-30 s (background scene), New Game map load 30-60 s on this device — normal, not a crash. If anything misbehaves: Diagnostics → Share logs — the post-mortem bundle cracked the last two cases and will crack the next one too.
+          ## What to expect
+
+          1. Install, launch Half-Life 2 (or Lost Coast / MINERVA). First launch: background scene + menu within 10-30 s, with menu sounds.
+          2. Start a New Game: the map loads; water will look like simple reflective water — that is the cheap path, deliberate and visible, not a bug.
+          3. If ANYTHING still crashes: Diagnostics → Share logs. Both known engine killers are now dead — any new crash is a genuinely new signature, and the crash guard's tombstone will name it directly.
           NOTES_EOF
           )
           gh release create "$GITHUB_REF_NAME" dist/*.apk \
